@@ -61,8 +61,17 @@ Future<bool> _apiIsUp() async {
 }
 
 void main() {
-  const email = 'usuario@teste.com';
-  const password = 'SenhaForte123';
+  // Credenciais parametrizaveis, para o mesmo teste servir ao ambiente local
+  // e ao backend na AWS:
+  //   flutter test test/api_integration_test.dart   //     --dart-define=API_BASE_URL=http://<alb-dns>   //     --dart-define=API_KEY=<chave>   //     --dart-define=TEST_EMAIL=<email> --dart-define=TEST_PASSWORD=<senha>
+  const email = String.fromEnvironment(
+    'TEST_EMAIL',
+    defaultValue: 'usuario@teste.com',
+  );
+  const password = String.fromEnvironment(
+    'TEST_PASSWORD',
+    defaultValue: 'SenhaForte123',
+  );
 
   late bool apiUp;
 

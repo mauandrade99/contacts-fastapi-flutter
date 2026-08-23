@@ -47,7 +47,7 @@ autenticado com **JWT** e protegido por uma **API Key** de aplicação.
 - [Sobre a API Key no Flutter](#sobre-a-api-key-no-flutter)
 - [Logs](#logs)
 - [Decisões arquiteturais](#decisões-arquiteturais)
-- [Preparação para AWS](#preparação-para-aws)
+- [Deploy na AWS](#deploy-na-aws)
 - [Solução de problemas](#solução-de-problemas)
 
 ---
@@ -714,36 +714,118 @@ Use `LOG_JSON=false` no `.env` para um formato legível durante o desenvolviment
 
 ---
 
-## Preparação para AWS
+## Deploy na AWS
 
-Nada específico de AWS foi implementado ainda, mas o backend já está preparado
-para o próximo estágio:
+O backend está publicado na AWS em **ECS Fargate**, com **RDS PostgreSQL** e
+**Application Load Balancer**. A documentação completa — decisões, comandos,
+problemas encontrados e teardown — está em
+[`docs/aws-deployment.md`](docs/aws-deployment.md).
 
-| Hoje                   | Amanhã                                            |
-| ---------------------- | ------------------------------------------------- |
-| PostgreSQL no Docker   | **Amazon RDS PostgreSQL** — trocar `DATABASE_URL` |
-| Imagem local           | **Amazon ECR** → **Amazon ECS / Fargate**         |
-| Logs em stdout (JSON)  | **CloudWatch Logs** (driver `awslogs`)            |
-| `.env`                 | **Secrets Manager / SSM Parameter Store**         |
-| `GET /health`          | Health check do **ALB Target Group**              |
+```text
+                            Internet
+                               │  HTTP :80
+                               ▼
+                  ┌────────────────────────────┐
+                  │  Application Load Balancer  │
+                  │       contacts-alb          │
+                  └────────────┬───────────────┘
+                               │  HTTP :8000
+                               │  health check: GET /health
+                               ▼
+                  ┌────────────────────────────┐
+                  │     ECS Fargate             │
+                  │  contacts-cluster / service │
+                  │  1 task · 0,25 vCPU / 0,5GB │
+                  └────────────┬───────────────┘
+                               │  TCP :5432
+                               ▼
+                  ┌────────────────────────────┐
+                  │   RDS PostgreSQL 16.15      │
+                  │   db.t4g.micro · Single-AZ  │
+                  └────────────────────────────┘
 
-O que já está pronto:
-
-- **toda** configuração externalizada em variáveis de ambiente — nenhum segredo
-  no código ou na imagem;
-- migrations aplicadas pelo `entrypoint.sh` (funciona igual no ECS);
-- container roda como usuário **não-root**, com `HEALTHCHECK` definido;
-- `pool_pre_ping` habilitado (essencial com RDS e conexões recicladas);
-- logs em JSON no stdout, sem dados sensíveis;
-- CORS restringível por ambiente;
-- guarda de produção: a aplicação recusa subir com segredos de exemplo ou
-  `CORS_ORIGINS=*` quando `APP_ENV=production`.
-
-Trocar o banco local pelo RDS é apenas:
-
-```env
-DATABASE_URL=postgresql+psycopg://usuario:senha@contacts.xxxxx.us-east-1.rds.amazonaws.com:5432/contacts
+  Amazon ECR ───────────► ECS      imagem Docker versionada por commit
+  Secrets Manager ──────► ECS      DATABASE_URL · API_KEY · JWT_SECRET_KEY
+  ECS ──────────────────► CloudWatch Logs   /ecs/contacts-api
 ```
+
+### Serviços utilizados
+
+| Serviço | Papel |
+| --- | --- |
+| **Amazon ECR** | registro da imagem Docker (tags `latest` e SHA do commit) |
+| **Amazon ECS / AWS Fargate** | execução do container, sem gerenciar EC2 |
+| **Amazon RDS PostgreSQL** | banco gerenciado, substitui o container local |
+| **Application Load Balancer** | entrada pública, health check em `/health` |
+| **AWS Secrets Manager** | segredos injetados no container em runtime |
+| **Amazon CloudWatch Logs** | logs estruturados da aplicação |
+| **IAM** | execution role com permissão mínima |
+| **VPC / Security Groups** | isolamento de rede em cadeia |
+| **AWS Budgets** | alertas de custo |
+
+### Segurança de rede
+
+Cada camada só aceita tráfego da anterior, por referência de Security Group:
+
+```text
+0.0.0.0/0  ──:80──►  contacts-alb-sg
+                          └──:8000──►  contacts-ecs-sg
+                                            └──:5432──►  contacts-rds-sg
+```
+
+As portas 8000 e 5432 nunca ficam expostas à Internet, e o RDS tem
+`PubliclyAccessible=false`.
+
+### A mesma imagem nos dois ambientes
+
+Nenhuma linha da aplicação foi alterada para o deploy. A diferença é só
+configuração:
+
+```text
+                    MESMA IMAGEM DOCKER
+                            │
+        ┌───────────────────┴───────────────────┐
+        │                                       │
+   Local (compose)                        AWS (ECS Fargate)
+   DATABASE_URL → db:5432                 DATABASE_URL → RDS (Secrets Manager)
+   APP_ENV=development                    APP_ENV=production
+   CORS_ORIGINS=*                         CORS_ORIGINS=http://localhost:5555
+```
+
+### Apontar o Flutter para a AWS
+
+```bash
+cd frontend
+flutter run -d chrome --web-port=5555   --dart-define=API_BASE_URL=http://<dns-do-alb>   --dart-define=API_KEY=<valor de contacts/api-key>
+```
+
+A porta `5555` importa: em `APP_ENV=production` a API recusa `CORS_ORIGINS=*`,
+e a origem liberada é exatamente `http://localhost:5555`.
+
+Recupere a API Key com:
+
+```bash
+aws secretsmanager get-secret-value --secret-id contacts/api-key   --query SecretString --output text --profile contacts-lab --region us-east-2
+```
+
+### Custo e teardown
+
+A infraestrutura custa **~US$ 50–58/mês** com tudo ligado. ALB e RDS cobram por
+hora mesmo ociosos.
+
+Para remover tudo:
+
+```bash
+bash infra/aws-teardown.sh
+```
+
+### O que ainda não foi feito
+
+- **HTTPS** — o endpoint é HTTP. Próximo passo: ACM + listener :443 e redirect.
+- **CI/CD** — o deploy é manual, propositalmente. A automação virá com GitHub
+  Actions autenticando por **OIDC**, sem access key estática no repositório.
+- **Infra como código** — tudo foi criado por CLI para entender cada recurso;
+  Terraform ou CDK é a evolução natural.
 
 ---
 
