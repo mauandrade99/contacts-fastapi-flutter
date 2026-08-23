@@ -589,9 +589,12 @@ aws secretsmanager get-secret-value --secret-id contacts/database-url   --query 
 ### Trocar as credenciais do admin
 
 ```bash
-aws secretsmanager put-secret-value --secret-id contacts/admin-bootstrap   --secret-string '{"name":"Seu Nome","email":"voce@dominio.com","password":"SuaSenha"}'
+aws secretsmanager put-secret-value --secret-id contacts/admin-bootstrap \
+  --secret-string '{"name":"Seu Nome","email":"voce@dominio.com","password":"SuaSenha"}'
 
-aws ecs run-task --cluster contacts-cluster   --task-definition contacts-admin-bootstrap:1 --launch-type FARGATE --count 1   --network-configuration "awsvpcConfiguration={subnets=[subnet-088808997aa3853d2],securityGroups=[sg-09ed1730f50f1571f],assignPublicIp=ENABLED}"
+aws ecs run-task --cluster contacts-cluster \
+  --task-definition contacts-admin-bootstrap:1 --launch-type FARGATE --count 1 \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-088808997aa3853d2],securityGroups=[sg-09ed1730f50f1571f],assignPublicIp=ENABLED}"
 ```
 
 Senha com no mínimo 8 caracteres. O e-mail passa pelo validador do Pydantic:
