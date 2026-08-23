@@ -813,10 +813,10 @@ aleatoriamente e guardada no Secrets Manager — a senha que você escolheu no
 export AWS_PROFILE=contacts-lab AWS_DEFAULT_REGION=us-east-2
 
 # API Key (para o --dart-define acima)
-aws secretsmanager get-secret-value --secret-id contacts/api-key   --query SecretString --output text
+aws secretsmanager get-secret-value --secret-id contacts/api-key --query SecretString --output text
 
 # e-mail e senha do admin
-aws secretsmanager get-secret-value --secret-id contacts/admin-bootstrap   --query SecretString --output text
+aws secretsmanager get-secret-value --secret-id contacts/admin-bootstrap --query SecretString --output text
 ```
 
 Para definir credenciais suas, atualize o secret e rode a task de bootstrap de

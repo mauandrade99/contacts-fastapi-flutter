@@ -577,13 +577,13 @@ bootstrap e vive no Secrets Manager; a senha que você escolheu no
 export AWS_PROFILE=contacts-lab AWS_DEFAULT_REGION=us-east-2
 
 # API Key da aplicacao (header X-API-Key)
-aws secretsmanager get-secret-value --secret-id contacts/api-key   --query SecretString --output text
+aws secretsmanager get-secret-value --secret-id contacts/api-key --query SecretString --output text
 
 # e-mail e senha do admin (JSON com name/email/password)
-aws secretsmanager get-secret-value --secret-id contacts/admin-bootstrap   --query SecretString --output text
+aws secretsmanager get-secret-value --secret-id contacts/admin-bootstrap --query SecretString --output text
 
 # DSN do banco (contem a senha do RDS)
-aws secretsmanager get-secret-value --secret-id contacts/database-url   --query SecretString --output text
+aws secretsmanager get-secret-value --secret-id contacts/database-url --query SecretString --output text
 ```
 
 ### Trocar as credenciais do admin
