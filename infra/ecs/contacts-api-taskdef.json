@@ -10,7 +10,7 @@
   "containerDefinitions": [
     {
       "name": "contacts-api",
-      "image": "789223369152.dkr.ecr.us-east-2.amazonaws.com/contacts-api:0720788",
+      "image": "789223369152.dkr.ecr.us-east-2.amazonaws.com/contacts-api:d02bda4",
       "essential": true,
       "portMappings": [{ "containerPort": 8000, "hostPort": 8000, "protocol": "tcp" }],
       "environment": [
