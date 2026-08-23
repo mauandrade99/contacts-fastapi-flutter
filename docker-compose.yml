@@ -1,11 +1,19 @@
 # ---------------------------------------------------------------------------
-# Ambiente local completo: FastAPI + PostgreSQL
+# Ambiente local completo: FastAPI + PostgreSQL + worker de e-mail
 #
 #   docker compose up --build
 #
 #   API .......: http://localhost:8000
 #   Swagger ...: http://localhost:8000/docs
 #   Health ....: http://localhost:8000/health
+#
+# ATENCAO - dependencia externa do worker:
+# nao ha emulador de SQS/SES aqui. O worker (e o endpoint forgot-password)
+# falam com o Amazon SQS e o Amazon SES REAIS do laboratorio. Isso exige
+# credenciais AWS validas montadas em ~/.aws e as variaveis SQS_EMAIL_QUEUE_URL
+# e SES_SENDER_EMAIL em backend/.env. Sem elas o compose sobe normalmente, mas
+# forgot-password devolve 500 e o worker encerra com "worker_misconfigured".
+# A decisao esta documentada em docs/aws-async-password-recovery.md.
 # ---------------------------------------------------------------------------
 
 services:
@@ -44,11 +52,46 @@ services:
     environment:
       # Dentro da rede do compose o host do banco e sempre "db".
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-contacts}
+      # A API publica no SQS: o boto3 le o profile montado abaixo. Na AWS isso
+      # e substituido pela IAM Task Role.
+      AWS_PROFILE: ${AWS_PROFILE:-contacts-lab}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-2}
+    volumes:
+      # Somente leitura: o container nunca escreve nas credenciais do host.
+      - ${HOME:-${USERPROFILE}}/.aws:/home/appuser/.aws:ro
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - contacts-net
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: contacts-email-worker
+    # MESMA imagem da API - so o comando muda.
+    command: ["python", "-m", "worker.email_worker"]
+    env_file:
+      - ./backend/.env
+    environment:
+      # O worker nao usa o banco: consome SQS e envia SES.
+      WAIT_FOR_DATABASE: "false"
+      RUN_MIGRATIONS: "false"
+      # Credenciais: o boto3 le o profile montado abaixo. Na AWS isso e
+      # substituido pela IAM Task Role e nenhuma dessas duas linhas existe.
+      AWS_PROFILE: ${AWS_PROFILE:-contacts-lab}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-2}
+    volumes:
+      # Somente leitura: o container nunca escreve nas credenciais do host.
+      - ${HOME:-${USERPROFILE}}/.aws:/home/appuser/.aws:ro
+    healthcheck:
+      # O HEALTHCHECK da imagem chama /health na porta 8000, que so existe na
+      # API. O worker nao expoe HTTP.
+      disable: true
     restart: unless-stopped
     networks:
       - contacts-net

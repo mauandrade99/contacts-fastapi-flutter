@@ -26,6 +26,13 @@ class UserRepository:
         await self._session.refresh(user)
         return user
 
+    async def save(self, user: User) -> User:
+        """Persiste alteracoes em um usuario ja existente."""
+        self._session.add(user)
+        await self._session.commit()
+        await self._session.refresh(user)
+        return user
+
     async def count(self) -> int:
         result = await self._session.execute(select(func.count()).select_from(User))
         return int(result.scalar_one())

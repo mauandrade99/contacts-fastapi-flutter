@@ -47,6 +47,32 @@ class Settings(BaseSettings):
     # --- CORS --------------------------------------------------------------
     cors_origins: str = "*"
 
+    # --- AWS ---------------------------------------------------------------
+    # Nenhuma credencial aqui: o boto3 resolve sozinho (profile local no
+    # desenvolvimento, IAM Task Role no ECS). Ver docs/aws-async-password-recovery.md.
+    aws_region: str = "us-east-2"
+
+    # --- Amazon SQS (fila de e-mails) --------------------------------------
+    sqs_email_queue_url: str = ""
+    # Tempo de long polling do worker (0 = short polling, desperdica chamadas).
+    sqs_wait_time_seconds: int = 20
+    sqs_max_messages_per_poll: int = 10
+    # Deve acomodar o pior caso de envio via SES. Justificativa na documentacao.
+    sqs_visibility_timeout_seconds: int = 60
+
+    # --- Amazon SES --------------------------------------------------------
+    ses_sender_email: str = ""
+    ses_sender_name: str = "Contatos"
+
+    # --- Recuperacao de senha ----------------------------------------------
+    password_reset_expire_minutes: int = 15
+    password_reset_max_attempts: int = 5
+    password_reset_code_length: int = 6
+    # Janela e limites do rate limiting do endpoint forgot-password.
+    password_reset_rate_limit_window_minutes: int = 15
+    password_reset_max_requests_per_email: int = 3
+    password_reset_max_requests_per_ip: int = 10
+
     # --- Bootstrap do primeiro usuario (somente desenvolvimento) -----------
     admin_name: str = ""
     admin_email: str = ""
@@ -56,6 +82,18 @@ class Settings(BaseSettings):
     @classmethod
     def _upper_log_level(cls, value: str) -> str:
         return value.upper()
+
+    @property
+    def password_reset_pepper(self) -> str:
+        """Chave usada no HMAC do codigo de recuperacao.
+
+        Reaproveita o segredo do JWT: e um valor que ja existe, ja e forte e ja
+        vive no Secrets Manager. Um codigo de 6 digitos tem apenas 1e6
+        possibilidades - um SHA-256 puro seria trivial de quebrar por forca
+        bruta se o banco vazasse. Com HMAC o atacante tambem precisa do pepper,
+        que nao esta no banco.
+        """
+        return self.jwt_secret_key
 
     @property
     def is_production(self) -> bool:

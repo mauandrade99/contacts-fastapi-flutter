@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import settings
 from app.database.base import Base
-from app.models import Contact, User  # noqa: F401  (popula Base.metadata)
+from app.models import Contact, PasswordResetToken, User  # noqa: F401  (popula Base.metadata)
 
 # No Windows o event loop padrao (Proactor) nao e compativel com o psycopg
 # async. Sem isso, `alembic upgrade head` so funcionaria dentro do container.

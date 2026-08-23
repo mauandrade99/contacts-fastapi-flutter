@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -76,3 +78,44 @@ def decode_access_token(token: str) -> dict[str, Any]:
         algorithms=[settings.jwt_algorithm],
         options={"require": ["exp", "sub"]},
     )
+
+
+# ---------------------------------------------------------------------------
+# Recuperacao de senha
+# ---------------------------------------------------------------------------
+
+
+def generate_reset_code(length: int | None = None) -> str:
+    """Gera o codigo numerico de recuperacao.
+
+    Usa `secrets` (CSPRNG do sistema operacional), nunca `random` - este ultimo
+    e um Mersenne Twister prevesivel a partir de algumas saidas observadas.
+
+    Escolhemos um codigo numerico curto em vez de um link com token longo
+    porque o app Flutter digita o valor em uma tela de reset; um deep link
+    exigiria configuracao de esquema/universal link em cada plataforma sem
+    ganho real de seguranca para o MVP. A entropia menor e compensada por
+    expiracao curta, limite de tentativas e rate limiting.
+    """
+    size = length if length is not None else settings.password_reset_code_length
+    # randbelow evita o vies de modulo que "randint % 10" introduziria.
+    return "".join(str(secrets.randbelow(10)) for _ in range(size))
+
+
+def hash_reset_code(code: str, *, user_id: int) -> str:
+    """HMAC-SHA256 do codigo, com pepper do servidor e vinculado ao usuario.
+
+    Um SHA-256 puro de um codigo de 6 digitos seria quebrado por forca bruta em
+    milissegundos caso o banco vazasse (sao apenas 1e6 hipoteses). O HMAC exige
+    tambem o pepper, que vive no Secrets Manager e nunca no banco. Incluir o
+    `user_id` na mensagem impede que um hash valido de um usuario sirva para
+    outro.
+    """
+    message = f"{user_id}:{code}".encode("utf-8")
+    key = settings.password_reset_pepper.encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def verify_reset_code(code: str, token_hash: str, *, user_id: int) -> bool:
+    """Compara o codigo informado com o hash armazenado, em tempo constante."""
+    return hmac.compare_digest(hash_reset_code(code, user_id=user_id), token_hash)

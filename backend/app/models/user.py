@@ -11,6 +11,7 @@ from app.database.base import Base, TimestampMixin
 
 if TYPE_CHECKING:  # pragma: no cover
     from app.models.contact import Contact
+    from app.models.password_reset_token import PasswordResetToken
 
 
 class User(Base, TimestampMixin):
@@ -27,6 +28,11 @@ class User(Base, TimestampMixin):
     contacts: Mapped[list["Contact"]] = relationship(
         back_populates="creator",
         lazy="noload",
+    )
+    password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(
+        back_populates="user",
+        lazy="noload",
+        cascade="all, delete-orphan",
     )
 
     def __repr__(self) -> str:  # pragma: no cover - apoio a depuracao

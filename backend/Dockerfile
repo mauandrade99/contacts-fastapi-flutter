@@ -24,6 +24,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+# A MESMA imagem serve a API e ao worker - o que muda e o CMD (ver
+# docs/aws-async-password-recovery.md). Manter duas imagens quase identicas
+# dobraria o build, o push e a superficie de patch sem nenhum ganho.
+COPY worker ./worker
 COPY entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh \
     && sed -i 's/\r$//' ./entrypoint.sh

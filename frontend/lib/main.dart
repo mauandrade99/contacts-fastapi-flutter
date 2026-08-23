@@ -7,9 +7,11 @@ import 'screens/login/login_screen.dart';
 import 'services/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/contact_service.dart';
+import 'services/password_reset_service.dart';
 import 'services/token_storage.dart';
 import 'state/auth_controller.dart';
 import 'state/contacts_controller.dart';
+import 'state/password_reset_controller.dart';
 import 'theme/app_theme.dart';
 
 void main() {
@@ -24,6 +26,9 @@ void main() {
   );
   final contactsController = ContactsController(
     contactService: ContactService(apiClient: apiClient),
+  );
+  final passwordResetController = PasswordResetController(
+    service: PasswordResetService(apiClient: apiClient),
   );
 
   // Tratamento global de 401: qualquer requisicao que receba 401 derruba a
@@ -40,6 +45,7 @@ void main() {
     ContactsApp(
       authController: authController,
       contactsController: contactsController,
+      passwordResetController: passwordResetController,
     ),
   );
 }
@@ -49,10 +55,12 @@ class ContactsApp extends StatelessWidget {
     super.key,
     required this.authController,
     required this.contactsController,
+    required this.passwordResetController,
   });
 
   final AuthController authController;
   final ContactsController contactsController;
+  final PasswordResetController passwordResetController;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +69,9 @@ class ContactsApp extends StatelessWidget {
         ChangeNotifierProvider<AuthController>.value(value: authController),
         ChangeNotifierProvider<ContactsController>.value(
           value: contactsController,
+        ),
+        ChangeNotifierProvider<PasswordResetController>.value(
+          value: passwordResetController,
         ),
       ],
       child: MaterialApp(

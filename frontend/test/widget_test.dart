@@ -22,6 +22,28 @@ void main() {
     test('e-mail obrigatorio recusa vazio', () {
       expect(Validators.email('', isRequired: true), isNotNull);
     });
+
+    test('nova senha segue a mesma politica do backend', () {
+      expect(Validators.newPassword(''), isNotNull);
+      expect(Validators.newPassword('curta'), isNotNull);
+      expect(Validators.newPassword('x' * 73), isNotNull);
+      expect(Validators.newPassword('NovaSenhaSegura1'), isNull);
+    });
+
+    test('confirmacao precisa coincidir com a nova senha', () {
+      expect(Validators.confirmPassword('', 'NovaSenha1'), isNotNull);
+      expect(Validators.confirmPassword('Outra1234', 'NovaSenha1'), isNotNull);
+      expect(Validators.confirmPassword('NovaSenha1', 'NovaSenha1'), isNull);
+    });
+
+    test('codigo de recuperacao aceita apenas 6 digitos', () {
+      expect(Validators.resetCode(''), isNotNull);
+      expect(Validators.resetCode('12345'), isNotNull);
+      expect(Validators.resetCode('1234567'), isNotNull);
+      expect(Validators.resetCode('12a456'), isNotNull);
+      expect(Validators.resetCode('483921'), isNull);
+      expect(Validators.resetCode('  483921  '), isNull);
+    });
   });
 
   group('Contact', () {

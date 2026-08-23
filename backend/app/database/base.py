@@ -13,6 +13,19 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def as_utc(value: datetime) -> datetime:
+    """Garante um datetime timezone-aware em UTC.
+
+    O PostgreSQL devolve `timestamptz` com fuso; o SQLite usado nos testes
+    devolve o mesmo instante sem fuso. Comparar os dois formatos levanta
+    TypeError, entao normalizamos na leitura em vez de espalhar `if
+    tzinfo is None` pelas regras de negocio.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 class Base(DeclarativeBase):
     """Base declarativa da aplicacao."""
 

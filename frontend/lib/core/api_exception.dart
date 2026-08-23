@@ -16,6 +16,14 @@ class ApiException implements Exception {
   bool get isInvalidCredentials =>
       code == 'invalid_credentials' || code == 'inactive_user';
 
+  /// Codigo de recuperacao errado, expirado, ja usado ou com tentativas
+  /// esgotadas - o backend devolve o mesmo `code` para todos esses casos,
+  /// justamente para nao revelar qual deles ocorreu.
+  bool get isInvalidResetCode => code == 'invalid_reset_code';
+
+  /// Limite de solicitacoes de recuperacao excedido.
+  bool get isRateLimited => statusCode == 429 || code == 'rate_limited';
+
   @override
   String toString() => 'ApiException($statusCode, $code): $message';
 }

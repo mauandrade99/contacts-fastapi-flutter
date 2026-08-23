@@ -17,13 +17,19 @@ export MSYS_NO_PATHCONV=1
 
 CLUSTER=contacts-cluster
 SERVICE=contacts-api-service
+WORKER_SERVICE=contacts-email-worker
 ALB_NAME=contacts-alb
 TG_NAME=contacts-tg
 RDS_ID=contacts-rds
 DB_SUBNET_GROUP=contacts-db-subnet-group
 ECR_REPO=contacts-api
 LOG_GROUP=/ecs/contacts-api
+WORKER_LOG_GROUP=/ecs/contacts-email-worker
 ROLE=contacts-ecs-task-execution-role
+# Task Roles da recuperacao de senha assincrona (uma por processo).
+TASK_ROLES=(contacts-api-task-role contacts-email-worker-task-role)
+QUEUES=(contacts-email-queue contacts-email-dlq)
+SES_IDENTITIES=(mauricio.andrade46@gmail.com mau.explorer@gmail.com)
 SECRETS=(contacts/database-url contacts/api-key contacts/jwt-secret-key contacts/admin-bootstrap)
 SGS=(contacts-rds-sg contacts-ecs-sg contacts-alb-sg)
 BUDGETS=(contacts-zero-spend contacts-credit-burn)
@@ -45,14 +51,16 @@ TEARDOWN DA INFRAESTRUTURA AWS DO PROJETO CONTACTS
   Profile : $PROFILE
 
 Serao REMOVIDOS PERMANENTEMENTE:
-  - ECS Service   $SERVICE  e cluster  $CLUSTER
+  - ECS Service   $SERVICE, $WORKER_SERVICE e cluster $CLUSTER
   - Load Balancer $ALB_NAME e target group $TG_NAME
   - RDS           $RDS_ID   (SEM snapshot final - os dados serao perdidos)
   - Secrets       ${SECRETS[*]}
   - Security Gr.  ${SGS[*]}
   - ECR           $ECR_REPO (todas as imagens)
-  - Log group     $LOG_GROUP
-  - IAM role      $ROLE
+  - Filas SQS     ${QUEUES[*]}
+  - SES           ${SES_IDENTITIES[*]}
+  - Log groups    $LOG_GROUP, $WORKER_LOG_GROUP
+  - IAM roles     $ROLE, ${TASK_ROLES[*]}
   - Budgets       ${BUDGETS[*]}
 ---------------------------------------------------------------------------
 EOF
@@ -163,15 +171,46 @@ else
   skip "role nao encontrada"
 fi
 
+# Task Roles: uma policy inline cada, sem policy gerenciada anexada.
+for role in "${TASK_ROLES[@]}"; do
+  if aws_ iam get-role --role-name "$role" >/dev/null 2>&1; then
+    for pol in $(aws_ iam list-role-policies --role-name "$role" --query "PolicyNames[]" --output text 2>/dev/null); do
+      aws_ iam delete-role-policy --role-name "$role" --policy-name "$pol" >/dev/null 2>&1
+    done
+    aws_ iam delete-role --role-name "$role" >/dev/null 2>&1 && ok "$role removida"
+  else
+    skip "$role nao encontrada"
+  fi
+done
+
 # --- 11. Task Definitions --------------------------------------------------
 step "Task Definitions"
-for fam in contacts-api contacts-admin-bootstrap; do
+for fam in contacts-api contacts-admin-bootstrap contacts-email-worker; do
   for arn in $(aws_ ecs list-task-definitions --family-prefix "$fam" --query "taskDefinitionArns[]" --output text 2>/dev/null); do
     aws_ ecs deregister-task-definition --task-definition "$arn" >/dev/null 2>&1 && ok "$(basename "$arn") desregistrada"
   done
 done
 
-# --- 12. Budgets -----------------------------------------------------------
+# --- 12. SQS ---------------------------------------------------------------
+# Depois do service do worker: uma fila apagada com consumer ativo faria o
+# worker girar em erro ate ser removido.
+step "Filas SQS"
+for q in "${QUEUES[@]}"; do
+  URL=$(aws_ sqs get-queue-url --queue-name "$q" --query QueueUrl --output text 2>/dev/null)
+  if [ -n "$URL" ] && [ "$URL" != "None" ]; then
+    aws_ sqs delete-queue --queue-url "$URL" >/dev/null 2>&1 && ok "$q removida"
+  else
+    skip "$q nao encontrada"
+  fi
+done
+
+# --- 13. SES ---------------------------------------------------------------
+step "Identidades SES"
+for id in "${SES_IDENTITIES[@]}"; do
+  aws_ sesv2 delete-email-identity --email-identity "$id" >/dev/null 2>&1     && ok "$id removida" || skip "$id nao encontrada"
+done
+
+# --- 14. Budgets -----------------------------------------------------------
 step "Budgets"
 for b in "${BUDGETS[@]}"; do
   aws --profile "$PROFILE" --region us-east-1 budgets delete-budget \

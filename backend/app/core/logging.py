@@ -10,8 +10,33 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import uuid
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
+
+# Identificador que acompanha uma operacao ponta a ponta:
+# HTTP -> FastAPI -> SQS -> worker -> SES. Como e um ContextVar, cada
+# requisicao (ou cada mensagem consumida) tem o seu proprio valor, e todo log
+# emitido durante o processamento sai carimbado sem precisar passar o id de
+# funcao em funcao.
+_correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=None)
+
+
+def new_correlation_id() -> str:
+    return uuid.uuid4().hex[:16]
+
+
+def set_correlation_id(value: str | None) -> str:
+    """Define o correlation_id do contexto atual e devolve o valor efetivo."""
+    resolved = value or new_correlation_id()
+    _correlation_id.set(resolved)
+    return resolved
+
+
+def get_correlation_id() -> str | None:
+    return _correlation_id.get()
+
 
 _RESERVED = set(logging.LogRecord("", 0, "", 0, "", None, None).__dict__) | {
     "asctime",
@@ -30,6 +55,9 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
+        correlation_id = _correlation_id.get()
+        if correlation_id:
+            payload["correlation_id"] = correlation_id
         for key, value in record.__dict__.items():
             if key not in _RESERVED and not key.startswith("_"):
                 payload[key] = value

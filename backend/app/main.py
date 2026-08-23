@@ -20,7 +20,7 @@ from app.api.health import router as health_router
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
-from app.core.logging import configure_logging, get_logger
+from app.core.logging import configure_logging, get_logger, set_correlation_id
 from app.database.database import dispose_engine
 
 # No Windows o event loop padrao (Proactor) nao e compativel com o psycopg
@@ -88,8 +88,14 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
-        """Correlaciona logs por requisicao e mede a duracao."""
+        """Correlaciona logs por requisicao e mede a duracao.
+
+        O mesmo identificador vira `correlation_id` no ContextVar de logging e
+        viaja no evento publicado no SQS, permitindo seguir a operacao ate o
+        worker e o SES em uma unica busca no CloudWatch Logs Insights.
+        """
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
+        set_correlation_id(request_id)
         started = time.perf_counter()
 
         response = await call_next(request)

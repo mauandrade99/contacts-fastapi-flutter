@@ -56,6 +56,12 @@ class ForbiddenError(AppError):
     message = "Acesso negado."
 
 
+class TooManyRequestsError(AppError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    code = "rate_limited"
+    message = "Muitas tentativas. Aguarde alguns minutos e tente novamente."
+
+
 class ValidationError(AppError):
     status_code = 422  # constante do Starlette mudou de nome entre versoes
     code = "validation_error"

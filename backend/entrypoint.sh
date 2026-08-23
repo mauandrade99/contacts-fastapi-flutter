@@ -5,6 +5,11 @@
 # ---------------------------------------------------------------------------
 set -e
 
+# O worker de e-mail nao fala com o PostgreSQL: ele consome SQS e envia SES.
+# WAIT_FOR_DATABASE=false pula a espera e as migrations, e o mesmo entrypoint
+# (e a mesma imagem) serve os dois processos.
+if [ "${WAIT_FOR_DATABASE:-true}" = "true" ]; then
+
 echo "[entrypoint] aguardando o banco de dados..."
 python - <<'PY'
 import asyncio
@@ -49,8 +54,12 @@ else
     echo "[entrypoint] RUN_MIGRATIONS=false - migrations ignoradas."
 fi
 
+else
+    echo "[entrypoint] WAIT_FOR_DATABASE=false - banco e migrations ignorados."
+fi
+
 # Cria o usuario inicial quando ADMIN_* estao definidos (somente desenvolvimento).
-if [ -n "${ADMIN_EMAIL:-}" ] && [ -n "${ADMIN_PASSWORD:-}" ]; then
+if [ "${WAIT_FOR_DATABASE:-true}" = "true" ] && [ -n "${ADMIN_EMAIL:-}" ] && [ -n "${ADMIN_PASSWORD:-}" ]; then
     echo "[entrypoint] garantindo o usuario administrativo inicial..."
     python -m app.scripts.create_admin --non-interactive || true
 fi

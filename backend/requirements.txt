@@ -15,3 +15,9 @@ email-validator>=2.1.0,<3.0.0
 # --- Security --------------------------------------------------------------
 PyJWT>=2.8.0,<3.0.0
 bcrypt>=4.1.0,<5.0.0
+
+# --- AWS -------------------------------------------------------------------
+# Usado pela API (publicar no SQS) e pelo worker (consumir SQS + enviar SES).
+# Nenhuma credencial no codigo: boto3 resolve a Task Role no ECS e o profile
+# local no desenvolvimento.
+boto3>=1.34.0,<2.0.0

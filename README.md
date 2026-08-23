@@ -7,6 +7,10 @@ Compose**.
 O Flutter nunca acessa o banco diretamente — todo consumo passa pela API,
 autenticado com **JWT** e protegido por uma **API Key** de aplicação.
 
+A recuperação de senha usa **mensageria**: a API publica um evento no **Amazon
+SQS** e um **worker** separado envia o e-mail pelo **Amazon SES** — ver
+[Password Recovery Architecture](#password-recovery-architecture).
+
 ```text
 ┌─────────────────────────────┐
 │         Flutter             │
@@ -42,6 +46,7 @@ autenticado com **JWT** e protegido por uma **API Key** de aplicação.
 - [Testes](#testes)
 - [A API](#a-api)
 - [Banco de dados](#banco-de-dados)
+- [Password Recovery Architecture](#password-recovery-architecture)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Como o frontend funciona](#como-o-frontend-funciona)
 - [Sobre a API Key no Flutter](#sobre-a-api-key-no-flutter)
@@ -167,17 +172,28 @@ Terminal 1 — raiz do projeto          Terminal 2 — pasta frontend/
         │                                      │
         ▼                                      ▼
   API + PostgreSQL                        App no navegador
+  + worker de e-mail                            │
   localhost:8000                                │
         ▲                                       │
         └───────── chamadas REST ───────────────┘
 ```
+
+> **Dependência externa do worker:** não há emulador local de SQS/SES. O
+> container `worker` (e o endpoint `forgot-password`) falam com os serviços
+> **reais** da AWS. Isso exige um profile válido em `~/.aws` e
+> `SQS_EMAIL_QUEUE_URL` / `SES_SENDER_EMAIL` preenchidos em `backend/.env`.
+> Sem isso o compose sobe normalmente, a API e o CRUD funcionam, mas o
+> `forgot-password` devolve `500` e o worker encerra com
+> `worker_misconfigured`. Decisão documentada em
+> [`docs/aws-async-password-recovery.md`](docs/aws-async-password-recovery.md).
 
 ### Backend (na raiz)
 
 ```bash
 docker compose up            # sobe mostrando os logs (Ctrl+C para parar)
 docker compose up -d         # sobe em segundo plano
-docker compose logs -f api   # acompanhar os logs
+docker compose logs -f api      # acompanhar os logs da API
+docker compose logs -f worker  # acompanhar o consumer da fila
 docker compose ps            # ver status dos containers
 docker compose down          # parar (mantém os dados do banco)
 docker compose down -v       # parar e APAGAR o banco
@@ -186,7 +202,7 @@ docker compose down -v       # parar e APAGAR o banco
 O `--build` só é necessário quando mudar código Python ou `requirements.txt`:
 
 ```bash
-docker compose up -d --build api
+docker compose up -d --build api worker
 ```
 
 ### Frontend (em `frontend/`)
@@ -235,6 +251,25 @@ Ou conecte um cliente gráfico (DBeaver, pgAdmin) em `localhost:5432`, banco
 | `LOG_LEVEL` / `LOG_JSON` | Nível e formato do log                                     |
 | `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Bootstrap opcional do primeiro usuário (**apenas** desenvolvimento) |
 
+Recuperação de senha (SQS + SES):
+
+| Variável                            | Descrição                                              |
+| ----------------------------------- | ------------------------------------------------------ |
+| `AWS_REGION`                        | Região dos serviços AWS (`us-east-2`)                  |
+| `SQS_EMAIL_QUEUE_URL`               | URL da fila `contacts-email-queue`                     |
+| `SQS_WAIT_TIME_SECONDS`             | Long polling do worker (padrão `20`)                   |
+| `SQS_VISIBILITY_TIMEOUT_SECONDS`    | Padrão `60` — cobre o pior caso do SES                 |
+| `SES_SENDER_EMAIL`                  | Remetente **verificado** no SES                        |
+| `SES_SENDER_NAME`                   | Nome exibido no remetente                              |
+| `PASSWORD_RESET_EXPIRE_MINUTES`     | Validade do código (padrão `15`)                       |
+| `PASSWORD_RESET_MAX_ATTEMPTS`       | Tentativas por código (padrão `5`)                     |
+| `PASSWORD_RESET_MAX_REQUESTS_PER_EMAIL` / `_PER_IP` | Rate limiting do `forgot-password`     |
+
+> **Nunca** coloque `AWS_ACCESS_KEY_ID` ou `AWS_SECRET_ACCESS_KEY` no `.env`.
+> Localmente o `boto3` usa o profile de `~/.aws` (montado read-only no
+> compose); na AWS, a IAM Task Role fornece credenciais temporárias
+> automaticamente.
+
 Gere segredos fortes com:
 
 ```bash
@@ -250,7 +285,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Só é necessário se você quiser mudar os padrões do Docker Compose:
 `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`,
-`API_PORT`. Veja [`.env.example`](.env.example).
+`API_PORT`, `AWS_PROFILE`, `AWS_REGION`. Veja [`.env.example`](.env.example).
 
 Útil, por exemplo, se a porta 5432 já estiver ocupada na sua máquina:
 
@@ -343,7 +378,13 @@ Os testes usam **SQLite em memória** (via `aiosqlite`) — não precisam de
 PostgreSQL nem de Docker, mas exercitam exatamente o mesmo código async de
 produção.
 
-**28 testes** cobrindo:
+O SQS e o SES também não são acessados: a fila é substituída por um duplo em
+memória e o cliente do SES por um *fake*. **Nenhum e-mail real é enviado pela
+suíte.**
+
+**79 testes** cobrindo:
+
+*Autenticação e contatos (28)*
 
 - login válido, senha incorreta, usuário inexistente, usuário inativo
 - login com e-mail malformado (`422`)
@@ -353,6 +394,35 @@ produção.
 - busca em `name`, `email`, `company` e `phone`
 - `404` em consulta, alteração e exclusão inexistentes
 - health check com verificação do banco
+
+*Recuperação de senha (31)*
+
+- e-mail existente publica o evento; e-mail inexistente devolve **resposta
+  idêntica** e não publica nada
+- usuário inativo não gera token
+- API Key inválida (`401`); nenhum dos dois endpoints exige JWT
+- rate limit por IP (`429`) e por e-mail (resposta neutra, sem publicar)
+- código gerado tem 6 dígitos e não se repete
+- banco armazena **apenas o hash**, com a expiração configurada
+- novo pedido invalida o código anterior
+- reset com código válido, errado, expirado, já usado e após tentativas
+  esgotadas
+- código de um usuário não funciona para outro
+- senha fora da política (`422`) e login com a nova senha
+- payload do evento não contém senha, hash, API Key nem segredo do JWT
+
+*Worker (20)*
+
+- mensagem válida envia pelo SES e só então é apagada da fila
+- lote com várias mensagens
+- payload inválido (JSON quebrado, tipo desconhecido, campo faltando, campo
+  extra) **não é apagado** — segue para a DLQ
+- falha do SES mantém a mensagem na fila e antecipa a reentrega
+- mensagem que falhou é entregue de novo e tem sucesso no retry
+- entrega duplicada não envia segundo e-mail (idempotência)
+- evento que falhou **não** é marcado como processado
+- expiração e limite de tamanho do cache de idempotência
+- conteúdo do e-mail: código, prazo e ausência de dado sensível
 
 ### Frontend
 
@@ -373,6 +443,9 @@ Cobrem o fluxo login → criar → buscar → editar → excluir, credenciais in
 o tratamento global de `401`. Sem a API no ar, são ignorados automaticamente em
 vez de falhar.
 
+Os testes unitários do Flutter também cobrem a política de senha, a confirmação
+e o formato do código de recuperação — as mesmas regras validadas no backend.
+
 ---
 
 ## A API
@@ -388,6 +461,10 @@ Bearer JWT ──►  autentica o USUÁRIO              (dependency get_current_
 ```
 
 - `POST /auth/login` exige **apenas** a API Key (o JWT ainda não existe).
+- `POST /auth/forgot-password` e `POST /auth/reset-password` também exigem
+  **apenas** a API Key — o usuário perdeu o acesso à conta, é justamente por
+  isso que está nesse fluxo. A autorização do reset vem do código enviado por
+  e-mail.
 - Todos os demais endpoints de `/api/v1` exigem **as duas** credenciais.
 - `GET /health` é público (consumido por Docker/ECS/ALB).
 
@@ -400,6 +477,8 @@ A API Key é exigida no nível do *router*, então qualquer endpoint novo em
 | -------- | ----------------------------- | --------------------------------------- | ------- |
 | `POST`   | `/auth/login`                 | Autentica e devolve o JWT               | `200`   |
 | `GET`    | `/auth/me`                    | Dados do usuário autenticado            | `200`   |
+| `POST`   | `/auth/forgot-password`       | Solicita o código de recuperação        | `202`   |
+| `POST`   | `/auth/reset-password`        | Redefine a senha com o código           | `200`   |
 | `GET`    | `/contacts`                   | Lista com `page`, `page_size`, `search` | `200`   |
 | `GET`    | `/contacts/{id}`              | Consulta um contato                     | `200`   |
 | `POST`   | `/contacts`                   | Cria um contato                         | `201`   |
@@ -502,8 +581,175 @@ Status utilizados: `200`, `201`, `204`, `400`, `401`, `403`, `404`, `409`, `422`
 | `created_at` | timestamptz  | UTC                                    |
 | `updated_at` | timestamptz  | UTC                                    |
 
+### `password_reset_tokens`
+
+| Coluna          | Tipo        | Regras                                        |
+| --------------- | ----------- | --------------------------------------------- |
+| `id`            | integer     | chave primária                                |
+| `user_id`       | integer     | FK → `users.id` (`ON DELETE CASCADE`), indexado |
+| `token_hash`    | varchar(64) | **HMAC-SHA256 do código** — nunca o código    |
+| `expires_at`    | timestamptz | UTC, `PASSWORD_RESET_EXPIRE_MINUTES` à frente |
+| `used_at`       | timestamptz | UTC, nulo enquanto o código não foi usado     |
+| `attempt_count` | integer     | default `0`, limitado por `PASSWORD_RESET_MAX_ATTEMPTS` |
+| `created_at`    | timestamptz | UTC                                           |
+| `updated_at`    | timestamptz | UTC                                           |
+
+O código de 6 dígitos **nunca** é persistido. O banco guarda apenas
+`HMAC-SHA256(pepper, "{user_id}:{código}")`; um SHA-256 puro de 6 dígitos seria
+quebrado por força bruta em segundos se o banco vazasse. Detalhes em
+[Password Recovery Architecture](#password-recovery-architecture).
+
 Os timestamps têm default no Python **e** no servidor, garantindo UTC mesmo em
 inserts feitos fora da aplicação.
+
+---
+
+## Password Recovery Architecture
+
+O fluxo "Esqueci minha senha" é **assíncrono e orientado a eventos**. A API não
+envia e-mail: ela publica um evento e responde.
+
+```text
+                         ┌───────────────┐
+                         │    Flutter    │
+                         └───────┬───────┘
+                                 │ POST /auth/forgot-password
+                                 │ X-API-Key (sem JWT)
+                                 ▼
+                         ┌───────────────┐
+                         │    FastAPI    │
+                         └───────┬───────┘
+                                 │
+                    ┌────────────┴────────────┐
+                    ▼                         ▼
+             RDS PostgreSQL                  SQS
+          (grava só o HMAC             contacts-email-queue
+           do código)                         │
+                                              │ falhou 3x
+                                              ├──────────► contacts-email-dlq
+                                              ▼
+                                        Worker Python
+                                      (ECS Fargate, 1 task)
+                                              │
+                                              ▼
+                                             SES
+                                              │
+                                              ▼
+                                            Email
+```
+
+### Por que uma fila
+
+| Ganho | Como aparece aqui |
+| --- | --- |
+| **Desacoplamento** | A API não conhece o SES; trocar de provedor muda só o worker |
+| **Tempo de resposta** | O `202` sai em milissegundos; o SES leva o tempo dele |
+| **Resiliência** | SES instável não derruba o `forgot-password` |
+| **Retry** | Nativo do SQS — mensagem não confirmada volta a ficar visível |
+| **Isolamento de falha** | Mensagem defeituosa vai para a DLQ sem travar a fila |
+| **Escala independente** | Um pico de e-mails não consome capacidade da API |
+
+Sem a fila, o usuário esperaria o SES dentro do request, uma falha do SES
+viraria erro na tela mesmo com o token já gravado, e o retry teria que ser
+implementado na mão dentro do endpoint.
+
+### Producer e consumer
+
+| | Producer | Consumer |
+| --- | --- | --- |
+| Processo | `contacts-api-service` | `contacts-email-worker` |
+| Código | [`app/services/password_reset_service.py`](backend/app/services/password_reset_service.py) | [`worker/email_worker.py`](backend/worker/email_worker.py) |
+| Comando | `uvicorn app.main:app` | `python -m worker.email_worker` |
+| Imagem Docker | **a mesma** | **a mesma** |
+| Permissão IAM | `sqs:SendMessage` | `sqs:ReceiveMessage/DeleteMessage/ChangeMessageVisibility` + `ses:SendEmail` |
+
+O `boto3` é síncrono; a publicação passa por `asyncio.to_thread` para não
+bloquear o event loop do FastAPI.
+
+### Fila, retry e DLQ
+
+| Atributo | Valor | Por quê |
+| --- | --- | --- |
+| Tipo | **Standard** | Ordem não importa e duplicata é tolerável; FIFO limitaria o throughput sem ganho |
+| `VisibilityTimeout` | **60s** | Cobre o pior caso do SES: 5s connect + 15s read × 3 tentativas + margem |
+| Long polling | **20s** | Menos chamadas vazias, menor custo e menor latência |
+| Retenção | **1 dia** | O código expira em 15 min; guardar 4 dias (padrão) não serve para nada |
+| `maxReceiveCount` | **3** | Duas retentativas cobrem falha transitória; a terceira indica problema real |
+| Criptografia | **SSE-SQS** | Em repouso, chave gerenciada pela AWS, sem custo |
+
+O worker **só apaga a mensagem depois do sucesso confirmado**. Em qualquer
+falha ele não apaga — nem quando o payload é inválido — e deixa o redrive levar
+para a DLQ, que retém por 14 dias para inspeção.
+
+### At-least-once e idempotência
+
+O SQS Standard entrega **at-least-once**: a premissa "uma mensagem = uma
+execução" é falsa. A mesma mensagem pode chegar duas vezes se o `DeleteMessage`
+falhar após o envio, se o processamento passar do visibility timeout ou se uma
+task for substituída no meio do lote.
+
+O worker guarda os `event_id` já processados num cache TTL em memória
+([`worker/idempotency.py`](backend/worker/idempotency.py)), registrado **só após
+o sucesso**. Isso cobre reentrega para a mesma task — o caso dominante com
+`desired-count=1`. Não cobre múltiplas tasks em paralelo; para escalar, a
+evolução é DynamoDB com `attribute_not_exists(event_id)`. O pior caso da falha
+é o usuário receber o mesmo código duas vezes, sem efeito destrutivo.
+
+### Segurança do reset
+
+| Proteção | Como |
+| --- | --- |
+| Código imprevisível | `secrets.randbelow` (CSPRNG), **nunca `random`** |
+| Banco sem o código | Só `HMAC-SHA256(pepper, "{user_id}:{código}")` |
+| Comparação segura | `hmac.compare_digest` — tempo constante |
+| Expiração | 15 minutos (`PASSWORD_RESET_EXPIRE_MINUTES`) |
+| Uso único | `used_at` marcado no sucesso; nunca reutilizável |
+| Limite de tentativas | 5 (`PASSWORD_RESET_MAX_ATTEMPTS`), contabilizado **antes** da comparação |
+| Só o código mais recente vale | Um novo pedido invalida os anteriores |
+| Sem enumeração de usuários | Resposta idêntica para e-mail cadastrado e não cadastrado |
+| Rate limiting | Por IP (`429`) e por e-mail (resposta neutra, sem publicar) |
+| Hashing da nova senha | `bcrypt`, o **mesmo** do login e do cadastro |
+
+O `reset-password` devolve um único erro — `400 invalid_reset_code` — para
+código errado, expirado, já usado, tentativas esgotadas e usuário inexistente.
+Mensagens distintas virariam um oráculo.
+
+**Limitação assumida:** JWTs emitidos antes da troca continuam válidos até
+expirar (máx. 60 min). A aplicação usa JWT stateless sem revogação; uma
+blacklist exigiria I/O compartilhado em todo request autenticado.
+
+### IAM e credenciais
+
+Nenhuma credencial AWS existe no código, na imagem ou na Task Definition:
+
+```text
+local  →  profile contacts-lab de ~/.aws (montado read-only no compose)
+ECS    →  IAM Task Role, credenciais temporárias automáticas
+```
+
+Duas Task Roles novas, uma por processo, cada uma com **uma** política restrita
+à fila e à identidade SES do projeto. Nenhum `AdministratorAccess`, nenhum
+`Resource: "*"`, nenhum wildcard de ação.
+
+### CloudWatch
+
+Um `correlation_id` atravessa o fluxo inteiro — HTTP → FastAPI → SQS → worker →
+SES — e carimba todo log dos dois serviços, permitindo reconstruir a operação
+com uma única busca:
+
+```sql
+fields @timestamp, @logStream, message, event_id, ses_message_id
+| filter correlation_id = 'a1b2c3d4e5f6'
+| sort @timestamp asc
+```
+
+Nunca são registrados: código, senha, `password_hash`, JWT, API Key,
+`DATABASE_URL` ou o corpo da mensagem SQS.
+
+### Documentação completa
+
+[`docs/aws-async-password-recovery.md`](docs/aws-async-password-recovery.md) —
+decisões, trade-offs, inventário de recursos, custos e limitações.
 
 ---
 
@@ -511,7 +757,7 @@ inserts feitos fora da aplicação.
 
 ```text
 .
-├── docker-compose.yml          # FastAPI + PostgreSQL
+├── docker-compose.yml          # FastAPI + PostgreSQL + worker de e-mail
 ├── .env.example                # variáveis do compose (infra)
 ├── .gitattributes              # normalização de fim de linha (LF)
 ├── .gitignore
@@ -520,17 +766,22 @@ inserts feitos fora da aplicação.
 │   ├── app/
 │   │   ├── main.py             # composição da aplicação (sem regra de negócio)
 │   │   ├── api/                # auth.py · contacts.py · health.py · router.py
-│   │   ├── core/               # config · security · dependencies · exceptions · logging
+│   │   ├── core/               # config · security · dependencies · exceptions · logging · rate_limit
 │   │   ├── database/           # database.py (engine/sessão) · base.py (Base + timestamps)
-│   │   ├── models/             # user.py · contact.py
+│   │   ├── events/             # schemas.py — contrato dos eventos publicados no SQS
+│   │   ├── integrations/aws/   # client.py (boto3) · sqs.py · ses.py
+│   │   ├── models/             # user.py · contact.py · password_reset_token.py
 │   │   ├── schemas/            # auth · user · contact · common
-│   │   ├── services/           # auth_service · contact_service (regras de negócio)
-│   │   ├── repositories/       # user_repository · contact_repository (acesso a dados)
+│   │   ├── services/           # auth_service · contact_service · password_reset_service
+│   │   ├── repositories/       # user · contact · password_reset (acesso a dados)
 │   │   └── scripts/            # create_admin.py
+│   ├── worker/                 # consumer do SQS (mesma imagem, outro comando)
+│   │   ├── email_worker.py     # poll → valida → SES → delete
+│   │   └── idempotency.py      # cache de event_id já processados
 │   ├── alembic/                # migrations (env.py async + versions/)
 │   ├── tests/                  # pytest
 │   ├── Dockerfile
-│   ├── entrypoint.sh           # espera o banco → migrations → uvicorn
+│   ├── entrypoint.sh           # espera o banco → migrations → uvicorn (ou worker)
 │   ├── requirements.txt
 │   ├── requirements-dev.txt
 │   └── .env.example            # variáveis da APLICAÇÃO
@@ -558,6 +809,9 @@ inserts feitos fora da aplicação.
 | `app/repositories` | Acesso a dados (não conhecem regra de negócio)            |
 | `app/models`       | Mapeamento ORM (SQLAlchemy 2)                             |
 | `app/schemas`      | Contratos de entrada/saída (Pydantic)                     |
+| `app/events`       | Contratos dos eventos publicados no SQS (Pydantic)        |
+| `app/integrations` | Fronteira com serviços externos — toda chamada `boto3`    |
+| `worker`           | Consumer do SQS; compartilha config, logging e schemas    |
 | `app/core`         | Configuração, segurança, dependências, exceções, logging  |
 | `app/database`     | Engine, sessão e base declarativa                         |
 
@@ -676,6 +930,11 @@ JWT.
 **Nunca registrado:** senha, hash de senha, JWT (nem parcial), API Key ou a
 `DATABASE_URL` (apenas o driver é logado).
 
+No worker (`/ecs/contacts-email-worker`), os mesmos campos aparecem com
+`correlation_id` herdado do evento — o que permite seguir uma recuperação de
+senha da requisição HTTP até o `MessageId` do SES em uma única busca no
+CloudWatch Logs Insights.
+
 Use `LOG_JSON=false` no `.env` para um formato legível durante o desenvolvimento.
 
 ---
@@ -711,6 +970,21 @@ Use `LOG_JSON=false` no `.env` para um formato legível durante o desenvolviment
    PostgreSQL do Docker.
 9. **`provider` + `ChangeNotifier` no Flutter.** Suficiente e legível para duas
    telas; adotar Bloc/Riverpod aqui seria complexidade sem retorno.
+10. **E-mail fora do request HTTP.** O `forgot-password` publica um evento no
+    SQS e responde `202`; um worker separado envia pelo SES. A resposta ao
+    usuário é neutra e não depende do envio, então não há motivo para o request
+    esperar por um serviço externo lento e falível — e a fila entrega retry e
+    DLQ de graça. Detalhes em
+    [Password Recovery Architecture](#password-recovery-architecture).
+11. **Fila Standard, consumer idempotente.** Ordem entre e-mails não importa e
+    duplicata é tolerável, então FIFO só limitaria o throughput. Em troca, o
+    consumer assume entrega *at-least-once* e deduplica pelo `event_id` —
+    "uma mensagem = uma execução" é uma premissa falsa que produz bug em
+    produção.
+12. **Uma Task Role por processo.** A API só pode publicar na fila; o worker só
+    pode consumir dela e enviar da identidade SES do projeto. Uma role
+    compartilhada seria mais simples e daria a cada processo permissões que ele
+    não usa.
 
 ---
 
@@ -749,6 +1023,25 @@ problemas encontrados e teardown — está em
   ECS ──────────────────► CloudWatch Logs   /ecs/contacts-api
 ```
 
+O mesmo cluster roda um **segundo serviço**, sem ALB e sem porta exposta, que
+consome a fila de e-mails:
+
+```text
+                  ┌────────────────────────────┐
+                  │     ECS Fargate             │
+                  │  contacts-email-worker      │
+                  │  1 task · 0,25 vCPU / 0,5GB │
+                  └───────┬────────────┬───────┘
+                          │            │
+              SQS ◄───────┘            └──────► SES
+        contacts-email-queue                  envio do e-mail
+        contacts-email-dlq
+
+  ECS ──────────────────► CloudWatch Logs   /ecs/contacts-email-worker
+```
+
+Ver [Password Recovery Architecture](#password-recovery-architecture).
+
 ### Serviços utilizados
 
 | Serviço | Papel |
@@ -758,8 +1051,10 @@ problemas encontrados e teardown — está em
 | **Amazon RDS PostgreSQL** | banco gerenciado, substitui o container local |
 | **Application Load Balancer** | entrada pública, health check em `/health` |
 | **AWS Secrets Manager** | segredos injetados no container em runtime |
-| **Amazon CloudWatch Logs** | logs estruturados da aplicação |
-| **IAM** | execution role com permissão mínima |
+| **Amazon SQS** | fila de eventos de e-mail + DLQ (`contacts-email-queue`) |
+| **Amazon SES** | envio do e-mail de recuperação de senha, via `boto3` |
+| **Amazon CloudWatch Logs** | logs estruturados da API e do worker |
+| **IAM** | execution role + duas Task Roles com permissão mínima |
 | **VPC / Security Groups** | isolamento de rede em cadeia |
 | **AWS Budgets** | alertas de custo |
 
@@ -776,7 +1071,7 @@ Cada camada só aceita tráfego da anterior, por referência de Security Group:
 As portas 8000 e 5432 nunca ficam expostas à Internet, e o RDS tem
 `PubliclyAccessible=false`.
 
-### A mesma imagem nos dois ambientes
+### A mesma imagem nos dois ambientes — e nos dois processos
 
 Nenhuma linha da aplicação foi alterada para o deploy. A diferença é só
 configuração:
@@ -790,7 +1085,18 @@ configuração:
    DATABASE_URL → db:5432                 DATABASE_URL → RDS (Secrets Manager)
    APP_ENV=development                    APP_ENV=production
    CORS_ORIGINS=*                         CORS_ORIGINS=http://localhost:5555
+   ~/.aws montado read-only               IAM Task Role
 ```
+
+A **mesma imagem** também serve os dois processos — só o comando muda:
+
+```text
+API     → uvicorn app.main:app --host 0.0.0.0 --port 8000
+Worker  → python -m worker.email_worker
+```
+
+Manter duas imagens quase idênticas dobraria build, push, armazenamento no ECR
+e superfície de patch de segurança, sem nenhum ganho.
 
 ### Apontar o Flutter para a AWS
 

@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 import '../../config/app_config.dart';
 import '../../core/validators.dart';
 import '../../state/auth_controller.dart';
+import '../../state/password_reset_controller.dart';
 import '../../widgets/app_feedback.dart';
+import 'forgot_password_screen.dart';
 
 /// Tela de login: e-mail, senha e botao Entrar.
 class LoginScreen extends StatefulWidget {
@@ -58,6 +60,17 @@ class _LoginScreenState extends State<LoginScreen> {
     } else {
       AppFeedback.error(context, auth.errorMessage ?? 'Nao foi possivel entrar.');
     }
+  }
+
+  void _openForgotPassword() {
+    // O fluxo comeca sempre do zero: um codigo pendente de uma tentativa
+    // anterior nao deve reaparecer na tela.
+    context.read<PasswordResetController>().reset();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ForgotPasswordScreen(),
+      ),
+    );
   }
 
   @override
@@ -143,7 +156,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       validator: Validators.password,
                       onFieldSubmitted: (_) => _submit(),
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: isSubmitting ? null : _openForgotPassword,
+                        child: const Text('Esqueci minha senha'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     FilledButton(
                       onPressed: isSubmitting ? null : _submit,
                       style: FilledButton.styleFrom(
