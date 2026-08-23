@@ -566,12 +566,38 @@ aws elbv2 describe-target-health --target-group-arn <TG_ARN>
 aplicação abortou** — o problema está no CloudWatch, não no ECS. Já um erro de
 `CannotPullContainerError` aponta para ECR/permissão/arquitetura da imagem.
 
-### Recuperar segredos
+### Recuperar segredos e credenciais de login
+
+O usuário admin do ambiente AWS **é diferente do usuário local** — são dois
+bancos distintos. A senha da AWS foi gerada aleatoriamente pela task de
+bootstrap e vive no Secrets Manager; a senha que você escolheu no
+`docker compose` não vale aqui.
 
 ```bash
-aws secretsmanager get-secret-value --secret-id contacts/api-key \
-  --query SecretString --output text --profile contacts-lab --region us-east-2
+export AWS_PROFILE=contacts-lab AWS_DEFAULT_REGION=us-east-2
+
+# API Key da aplicacao (header X-API-Key)
+aws secretsmanager get-secret-value --secret-id contacts/api-key   --query SecretString --output text
+
+# e-mail e senha do admin (JSON com name/email/password)
+aws secretsmanager get-secret-value --secret-id contacts/admin-bootstrap   --query SecretString --output text
+
+# DSN do banco (contem a senha do RDS)
+aws secretsmanager get-secret-value --secret-id contacts/database-url   --query SecretString --output text
 ```
+
+### Trocar as credenciais do admin
+
+```bash
+aws secretsmanager put-secret-value --secret-id contacts/admin-bootstrap   --secret-string '{"name":"Seu Nome","email":"voce@dominio.com","password":"SuaSenha"}'
+
+aws ecs run-task --cluster contacts-cluster   --task-definition contacts-admin-bootstrap:1 --launch-type FARGATE --count 1   --network-configuration "awsvpcConfiguration={subnets=[subnet-088808997aa3853d2],securityGroups=[sg-09ed1730f50f1571f],assignPublicIp=ENABLED}"
+```
+
+Senha com no mínimo 8 caracteres. O e-mail passa pelo validador do Pydantic:
+domínios de uso especial como `.local` e `.test` são recusados. Se o e-mail já
+existir, a task termina com `Ja existe um usuario com este e-mail.` — use outro
+endereço.
 
 ---
 
