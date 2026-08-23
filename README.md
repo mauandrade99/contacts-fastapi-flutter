@@ -1106,9 +1106,23 @@ e superfície de patch de segurança, sem nenhum ganho.
 
 ### Apontar o Flutter para a AWS
 
+No **PowerShell** (terminal padrão no Windows) a continuação de linha é a
+crase, não a barra invertida:
+
+```powershell
+cd frontend
+flutter run -d chrome --web-port=5555 `
+  --dart-define=API_BASE_URL=http://<dns-do-alb> `
+  --dart-define=API_KEY=<valor de contacts/api-key>
+```
+
+Bash / Git Bash:
+
 ```bash
 cd frontend
-flutter run -d chrome --web-port=5555   --dart-define=API_BASE_URL=http://<dns-do-alb>   --dart-define=API_KEY=<valor de contacts/api-key>
+flutter run -d chrome --web-port=5555 \
+  --dart-define=API_BASE_URL=http://<dns-do-alb> \
+  --dart-define=API_KEY=<valor de contacts/api-key>
 ```
 
 A porta `5555` importa: em `APP_ENV=production` a API recusa `CORS_ORIGINS=*`,
