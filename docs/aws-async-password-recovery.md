@@ -652,13 +652,39 @@ enviar e-mail — não precisa.
   {
     "Effect": "Allow",
     "Action": "ses:SendEmail",
-    "Resource": "arn:aws:ses:us-east-2:789223369152:identity/mauricio.andrade46@gmail.com"
+    "Resource": "arn:aws:ses:us-east-2:789223369152:identity/*",
+    "Condition": {
+      "StringEquals": { "ses:FromAddress": "mauricio.andrade46@gmail.com" }
+    }
   }
 ]
 ```
 
 O worker **não pode** publicar na fila (não é producer) nem enviar de outra
 identidade que não a do projeto.
+
+#### Por que `identity/*` com condição, e não o ARN do remetente
+
+A primeira versão restringia o `Resource` ao ARN da identidade do remetente.
+Parecia mais restritivo — e falhou em produção:
+
+```text
+AccessDeniedException: User '.../contacts-email-worker-task-role' is not
+authorized to perform 'ses:SendEmail' on resource
+'arn:aws:ses:us-east-2:...:identity/mau.explorer@gmail.com'
+```
+
+O SES autoriza contra **todas as identidades envolvidas na chamada**, não só a
+do remetente. Como no sandbox o destinatário também é uma identidade
+verificada da conta, ele entra na avaliação — e o destinatário muda a cada
+e-mail, então listá-lo no `Resource` nunca generalizaria.
+
+A condição `ses:FromAddress` preserva a restrição que de fato importa — **o
+worker não consegue enviar em nome de outro remetente** — sem depender de quem
+recebe. É o padrão idiomático para esse caso.
+
+Vale registrar que uma policy mais estreita não é automaticamente melhor: esta
+era estreita na dimensão errada.
 
 ### Segredos que o worker não recebe
 

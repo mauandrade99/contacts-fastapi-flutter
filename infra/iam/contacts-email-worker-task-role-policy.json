@@ -16,7 +16,12 @@
       "Sid": "SendPasswordResetEmail",
       "Effect": "Allow",
       "Action": "ses:SendEmail",
-      "Resource": "arn:aws:ses:us-east-2:789223369152:identity/mauricio.andrade46@gmail.com"
+      "Resource": "arn:aws:ses:us-east-2:789223369152:identity/*",
+      "Condition": {
+        "StringEquals": {
+          "ses:FromAddress": "mauricio.andrade46@gmail.com"
+        }
+      }
     }
   ]
 }
