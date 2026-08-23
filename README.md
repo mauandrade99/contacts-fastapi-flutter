@@ -1,4 +1,4 @@
-# Contatos — FastAPI + PostgreSQL + Flutter
+# Contatos — FastAPI + PostgreSQL + Flutter + AWS + RDS
 
 Aplicação completa de agenda de contatos: API REST em **Python/FastAPI**, banco
 **PostgreSQL**, aplicativo **Flutter** e ambiente local pronto via **Docker
