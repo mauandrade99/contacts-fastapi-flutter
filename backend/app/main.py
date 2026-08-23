@@ -6,6 +6,8 @@ handlers de excecao e routers). Nenhuma regra de negocio vive aqui.
 
 from __future__ import annotations
 
+import asyncio
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -20,6 +22,12 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.database.database import dispose_engine
+
+# No Windows o event loop padrao (Proactor) nao e compativel com o psycopg
+# async usado pelo SQLAlchemy. Necessario apenas para executar a aplicacao
+# nativamente no Windows; dentro do container (Linux) nao tem efeito.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 configure_logging(level=settings.log_level, json_output=settings.log_json)
 logger = get_logger("app")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from logging.config import fileConfig
 
 from alembic import context
@@ -14,15 +15,30 @@ from app.core.config import settings
 from app.database.base import Base
 from app.models import Contact, User  # noqa: F401  (popula Base.metadata)
 
+# No Windows o event loop padrao (Proactor) nao e compativel com o psycopg
+# async. Sem isso, `alembic upgrade head` so funcionaria dentro do container.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # A URL sempre vem da variavel de ambiente DATABASE_URL.
-config.set_main_option("sqlalchemy.url", settings.database_url)
+#
+# NAO usar config.set_main_option() aqui: o alembic.ini e lido por ConfigParser,
+# que interpreta "%" como sintaxe de interpolacao. Uma senha percent-encoded
+# (ex.: "%3D") quebraria a configuracao. Injetamos a URL direto no dicionario
+# da secao, contornando o ConfigParser.
 
 target_metadata = Base.metadata
+
+
+def _configuration_with_url() -> dict:
+    configuration = dict(config.get_section(config.config_ini_section, {}) or {})
+    configuration["sqlalchemy.url"] = settings.database_url
+    return configuration
 
 
 def run_migrations_offline() -> None:
@@ -49,7 +65,7 @@ def _do_run_migrations(connection: Connection) -> None:
 
 async def run_migrations_online() -> None:
     connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        _configuration_with_url(),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )

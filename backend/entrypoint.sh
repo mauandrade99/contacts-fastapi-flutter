@@ -38,8 +38,16 @@ async def wait_for_database() -> None:
 asyncio.run(wait_for_database())
 PY
 
-echo "[entrypoint] aplicando migrations..."
-alembic upgrade head
+# RUN_MIGRATIONS=false permite subir a aplicacao sem aplicar migrations.
+# Local e no laboratorio ECS (1 task) o default "true" e conveniente. Com
+# varias tasks, defina false no Service e rode as migrations em uma task
+# unica e controlada (ver docs/aws-deployment.md).
+if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
+    echo "[entrypoint] aplicando migrations..."
+    alembic upgrade head
+else
+    echo "[entrypoint] RUN_MIGRATIONS=false - migrations ignoradas."
+fi
 
 # Cria o usuario inicial quando ADMIN_* estao definidos (somente desenvolvimento).
 if [ -n "${ADMIN_EMAIL:-}" ] && [ -n "${ADMIN_PASSWORD:-}" ]; then
