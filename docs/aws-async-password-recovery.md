@@ -373,12 +373,32 @@ mensagem fica invisível por 60s
         └── falha   → ChangeMessageVisibility(10s) → volta à fila
 ```
 
-**60 segundos** vem de:
+### O read timeout do cliente precisa acompanhar o long polling
+
+Com `WaitTimeSeconds=20`, o SQS **segura a conexão HTTP aberta por até 20
+segundos** esperando uma mensagem aparecer. Um `read_timeout` de 15s no
+botocore faz toda chamada a uma fila vazia estourar: o worker registra
+`ReadTimeoutError` a cada poll e nunca recebe nada.
+
+Foi exatamente o que aconteceu no primeiro deploy — e não apareceu no teste
+local porque lá a fila nunca estava vazia. Por isso o cliente do SQS usa um
+timeout próprio, derivado da configuração:
+
+```python
+read_timeout = max(15, sqs_wait_time_seconds + 10)
+```
+
+O cliente do SES mantém os 15s. Há teste de regressão
+(`test_sqs_read_timeout_exceeds_long_polling_wait`).
+
+---
+
+**60 segundos** de visibility timeout vêm de:
 
 | Componente | Tempo |
 | --- | --- |
 | `connect_timeout` do botocore | 5s |
-| `read_timeout` do botocore | 15s |
+| `read_timeout` do botocore (SES) | 15s |
 | Tentativas (retry `standard`, máx. 3) | até 45s |
 | Margem para parse e logging | ~15s |
 

@@ -10,7 +10,7 @@
   "containerDefinitions": [
     {
       "name": "contacts-email-worker",
-      "image": "789223369152.dkr.ecr.us-east-2.amazonaws.com/contacts-api:12fc469",
+      "image": "789223369152.dkr.ecr.us-east-2.amazonaws.com/contacts-api:0720788",
       "essential": true,
       "command": ["python", "-m", "worker.email_worker"],
       "environment": [

@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
+from app.core.config import settings
 from app.events.schemas import PasswordResetRequestedEvent
+from app.integrations.aws.client import _sqs_read_timeout
 from app.integrations.aws.ses import SesMailer, build_password_reset_email
 from app.integrations.aws.sqs import SqsMessage
 from app.database.base import utcnow
@@ -338,3 +340,29 @@ def test_email_content_carries_no_extra_personal_data() -> None:
 
     for forbidden in ("password", "senha atual", "token", "JWT", "API"):
         assert forbidden not in content.text_body
+
+
+# ---------------------------------------------------------------------------
+# Configuracao do cliente boto3
+# ---------------------------------------------------------------------------
+
+
+def test_sqs_read_timeout_exceeds_long_polling_wait() -> None:
+    """Regressao: read timeout menor que o long polling quebra o worker.
+
+    Com `WaitTimeSeconds=20`, o SQS segura a conexao aberta ate 20 segundos
+    esperando uma mensagem. Um read timeout de 15s fazia TODA chamada a uma
+    fila vazia estourar - o worker registrava ReadTimeoutError a cada poll e
+    nunca recebia nada. Só apareceu em producao porque, no teste local, a fila
+    nunca estava vazia.
+    """
+    assert _sqs_read_timeout() > settings.sqs_wait_time_seconds
+
+
+@pytest.mark.parametrize("wait_time", [0, 5, 20, 60])
+def test_sqs_read_timeout_follows_the_configured_wait(
+    monkeypatch: pytest.MonkeyPatch, wait_time: int
+) -> None:
+    monkeypatch.setattr(settings, "sqs_wait_time_seconds", wait_time)
+
+    assert _sqs_read_timeout() > wait_time
