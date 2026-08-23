@@ -246,6 +246,11 @@ def build_worker() -> EmailWorker:
 def main(argv: list[str] | None = None) -> int:
     configure_logging(level=settings.log_level, json_output=settings.log_json)
 
+    if settings.is_api:
+        # Sem APP_ROLE=worker o `Settings` exigiria API_KEY e JWT_SECRET_KEY em
+        # producao - segredos que este processo nunca usa.
+        logger.warning("worker_app_role_not_set", extra={"app_role": settings.app_role})
+
     try:
         worker = build_worker()
     except RuntimeError as error:

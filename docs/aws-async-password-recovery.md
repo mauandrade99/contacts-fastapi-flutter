@@ -640,6 +640,22 @@ enviar e-mail — não precisa.
 O worker **não pode** publicar na fila (não é producer) nem enviar de outra
 identidade que não a do projeto.
 
+### Segredos que o worker não recebe
+
+A Task Definition do worker **não referencia nenhum secret**. Ele não valida
+API Key nem assina JWT, então `API_KEY` e `JWT_SECRET_KEY` nunca entram no
+container — nem como variável de ambiente injetada pelo ECS.
+
+Isso exigiu um ajuste: em `APP_ENV=production` a aplicação se recusa a subir
+sem esses dois segredos, uma trava proposital contra publicar a API com
+configuração de desenvolvimento. A variável `APP_ROLE` (`api` | `worker`)
+delimita a trava ao processo que de fato usa os segredos. Com
+`APP_ROLE=worker`, o container sobe sem eles.
+
+Alternativa descartada: passar os secrets ao worker "porque é a mesma imagem".
+Funcionaria, e daria à chave de assinatura de JWT um segundo lugar onde vazar,
+em troca de nada.
+
 Nenhuma das duas recebeu `AdministratorAccess`, nem policy com `Resource: "*"`,
 nem wildcard de ação (`sqs:*`, `ses:*`).
 

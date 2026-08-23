@@ -1,0 +1,44 @@
+{
+  "family": "contacts-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "arn:aws:iam::789223369152:role/contacts-ecs-task-execution-role",
+  "taskRoleArn": "arn:aws:iam::789223369152:role/contacts-api-task-role",
+  "containerDefinitions": [
+    {
+      "name": "contacts-api",
+      "image": "789223369152.dkr.ecr.us-east-2.amazonaws.com/contacts-api:12fc469",
+      "essential": true,
+      "portMappings": [{ "containerPort": 8000, "hostPort": 8000, "protocol": "tcp" }],
+      "environment": [
+        { "name": "APP_ENV", "value": "production" },
+        { "name": "JWT_ALGORITHM", "value": "HS256" },
+        { "name": "JWT_EXPIRE_MINUTES", "value": "60" },
+        { "name": "CORS_ORIGINS", "value": "http://localhost:5555,http://127.0.0.1:5555" },
+        { "name": "LOG_LEVEL", "value": "INFO" },
+        { "name": "LOG_JSON", "value": "true" },
+        { "name": "RUN_MIGRATIONS", "value": "true" },
+        { "name": "AWS_REGION", "value": "us-east-2" },
+        { "name": "SQS_EMAIL_QUEUE_URL", "value": "https://sqs.us-east-2.amazonaws.com/789223369152/contacts-email-queue" },
+        { "name": "PASSWORD_RESET_EXPIRE_MINUTES", "value": "15" },
+        { "name": "PASSWORD_RESET_MAX_ATTEMPTS", "value": "5" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:789223369152:secret:contacts/database-url-qP3ggI" },
+        { "name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:789223369152:secret:contacts/api-key-9BNbE0" },
+        { "name": "JWT_SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:789223369152:secret:contacts/jwt-secret-key-6ZPZAT" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/contacts-api",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

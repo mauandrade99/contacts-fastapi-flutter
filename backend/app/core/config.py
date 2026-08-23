@@ -26,6 +26,11 @@ class Settings(BaseSettings):
 
     # --- Aplicacao ---------------------------------------------------------
     app_env: Literal["development", "staging", "production", "test"] = "development"
+    # Qual processo esta subindo. A mesma imagem serve os dois, mas eles nao
+    # precisam das mesmas credenciais: o worker nunca assina JWT nem valida a
+    # API Key, entao exigir esses segredos dele seria dar acesso ao que ele nao
+    # usa - o oposto de least privilege.
+    app_role: Literal["api", "worker"] = "api"
     app_name: str = "Contacts API"
     app_version: str = "1.0.0"
     api_v1_prefix: str = "/api/v1"
@@ -120,9 +125,13 @@ class Settings(BaseSettings):
         """URL sincrona equivalente (usada por ferramentas offline do Alembic)."""
         return self.database_url.replace("+aiosqlite", "")
 
+    @property
+    def is_api(self) -> bool:
+        return self.app_role == "api"
+
     @model_validator(mode="after")
     def _guard_production_secrets(self) -> "Settings":
-        if self.is_production:
+        if self.is_production and self.is_api:
             insecure = [
                 name
                 for name, value in (("API_KEY", self.api_key), ("JWT_SECRET_KEY", self.jwt_secret_key))

@@ -1,0 +1,41 @@
+{
+  "family": "contacts-email-worker",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "arn:aws:iam::789223369152:role/contacts-ecs-task-execution-role",
+  "taskRoleArn": "arn:aws:iam::789223369152:role/contacts-email-worker-task-role",
+  "containerDefinitions": [
+    {
+      "name": "contacts-email-worker",
+      "image": "789223369152.dkr.ecr.us-east-2.amazonaws.com/contacts-api:12fc469",
+      "essential": true,
+      "command": ["python", "-m", "worker.email_worker"],
+      "environment": [
+        { "name": "APP_ENV", "value": "production" },
+        { "name": "APP_ROLE", "value": "worker" },
+        { "name": "LOG_LEVEL", "value": "INFO" },
+        { "name": "LOG_JSON", "value": "true" },
+        { "name": "WAIT_FOR_DATABASE", "value": "false" },
+        { "name": "RUN_MIGRATIONS", "value": "false" },
+        { "name": "AWS_REGION", "value": "us-east-2" },
+        { "name": "SQS_EMAIL_QUEUE_URL", "value": "https://sqs.us-east-2.amazonaws.com/789223369152/contacts-email-queue" },
+        { "name": "SQS_WAIT_TIME_SECONDS", "value": "20" },
+        { "name": "SQS_VISIBILITY_TIMEOUT_SECONDS", "value": "60" },
+        { "name": "SES_SENDER_EMAIL", "value": "mauricio.andrade46@gmail.com" },
+        { "name": "SES_SENDER_NAME", "value": "Contatos" },
+        { "name": "PASSWORD_RESET_EXPIRE_MINUTES", "value": "15" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/contacts-email-worker",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

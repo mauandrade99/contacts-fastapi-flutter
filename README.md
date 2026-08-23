@@ -242,6 +242,7 @@ Ou conecte um cliente gráfico (DBeaver, pgAdmin) em `localhost:5432`, banco
 | Variável               | Descrição                                                    |
 | ---------------------- | ------------------------------------------------------------ |
 | `APP_ENV`              | `development` \| `staging` \| `production`                   |
+| `APP_ROLE`             | `api` \| `worker` — qual processo está subindo (a imagem é a mesma) |
 | `DATABASE_URL`         | DSN do PostgreSQL (`postgresql+psycopg://...`)               |
 | `API_KEY`              | Valor esperado no header `X-API-Key`                         |
 | `JWT_SECRET_KEY`       | Segredo de assinatura do JWT                                 |
