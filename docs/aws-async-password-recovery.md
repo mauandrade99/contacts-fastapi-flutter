@@ -811,6 +811,13 @@ Explicitadas porque **saber o que não foi resolvido é parte do desenho**:
 5. **Sem emulador local de SQS/SES** — o ambiente local usa os serviços AWS
    reais do laboratório. LocalStack resolveria, ao custo de mais uma
    dependência para manter em paridade com o comportamento real.
+
+   **Consequência prática, descoberta no teste de integração:** o worker do
+   `docker compose` consome a **mesma fila** do worker no ECS. Os dois
+   competem, e cada mensagem vai para um deles — não para os dois. Um
+   `receive_count` alto sem explicação é o sintoma. Rode
+   `docker compose stop worker` antes de testar o fluxo na AWS, ou aponte o
+   ambiente local para uma fila separada via `SQS_EMAIL_QUEUE_URL`.
 6. **Sem alarme no CloudWatch** para profundidade da DLQ — as métricas existem,
    o alarme não foi criado. Seria uma linha de `put-metric-alarm`.
 

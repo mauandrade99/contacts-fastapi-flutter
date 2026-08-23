@@ -186,6 +186,11 @@ Terminal 1 — raiz do projeto          Terminal 2 — pasta frontend/
 > `forgot-password` devolve `500` e o worker encerra com
 > `worker_misconfigured`. Decisão documentada em
 > [`docs/aws-async-password-recovery.md`](docs/aws-async-password-recovery.md).
+>
+> **Ao testar o fluxo na AWS, pare o worker local** (`docker compose stop
+> worker`): ele consome a **mesma fila** do worker no ECS, e os dois competem
+> pelas mesmas mensagens. Alternativamente, aponte o ambiente local para uma
+> fila própria com `SQS_EMAIL_QUEUE_URL`.
 
 ### Backend (na raiz)
 
