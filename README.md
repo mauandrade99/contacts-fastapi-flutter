@@ -802,11 +802,25 @@ flutter run -d chrome --web-port=5555   --dart-define=API_BASE_URL=http://<dns-d
 A porta `5555` importa: em `APP_ENV=production` a API recusa `CORS_ORIGINS=*`,
 e a origem liberada é exatamente `http://localhost:5555`.
 
-Recupere a API Key com:
+### Credenciais do ambiente AWS
+
+O usuário do ambiente AWS **não é o mesmo** do ambiente local: são bancos
+diferentes. O admin da AWS foi criado por uma task ECS com senha gerada
+aleatoriamente e guardada no Secrets Manager — a senha que você escolheu no
+`docker compose` não funciona aqui.
 
 ```bash
-aws secretsmanager get-secret-value --secret-id contacts/api-key   --query SecretString --output text --profile contacts-lab --region us-east-2
+export AWS_PROFILE=contacts-lab AWS_DEFAULT_REGION=us-east-2
+
+# API Key (para o --dart-define acima)
+aws secretsmanager get-secret-value --secret-id contacts/api-key   --query SecretString --output text
+
+# e-mail e senha do admin
+aws secretsmanager get-secret-value --secret-id contacts/admin-bootstrap   --query SecretString --output text
 ```
+
+Para definir credenciais suas, atualize o secret e rode a task de bootstrap de
+novo — veja [`docs/aws-deployment.md`](docs/aws-deployment.md#usuário-admin).
 
 ### Custo e teardown
 
