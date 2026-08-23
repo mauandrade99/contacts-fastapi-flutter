@@ -1,0 +1,788 @@
+# Contatos — FastAPI + PostgreSQL + Flutter
+
+Aplicação completa de agenda de contatos: API REST em **Python/FastAPI**, banco
+**PostgreSQL**, aplicativo **Flutter** e ambiente local pronto via **Docker
+Compose**.
+
+O Flutter nunca acessa o banco diretamente — todo consumo passa pela API,
+autenticado com **JWT** e protegido por uma **API Key** de aplicação.
+
+```text
+┌─────────────────────────────┐
+│         Flutter             │
+│  Android · iOS · Web ·      │
+│  Windows · macOS · Linux    │
+└──────────────┬──────────────┘
+               │  REST / JSON
+               │  X-API-Key: <chave da aplicação>
+               │  Authorization: Bearer <JWT do usuário>
+               ▼
+┌─────────────────────────────┐
+│          FastAPI            │
+│  api → services →           │
+│  repositories → models      │
+└──────────────┬──────────────┘
+               │  SQLAlchemy 2 (async)
+               ▼
+┌─────────────────────────────┐
+│         PostgreSQL          │
+└─────────────────────────────┘
+```
+
+---
+
+## Índice
+
+- [Pré-requisitos](#pré-requisitos)
+- [Início rápido](#início-rápido)
+- [Rodando no dia a dia](#rodando-no-dia-a-dia)
+- [Configuração (`.env`)](#configuração-env)
+- [Rodando o backend sem Docker](#rodando-o-backend-sem-docker)
+- [Migrations](#migrations)
+- [Testes](#testes)
+- [A API](#a-api)
+- [Banco de dados](#banco-de-dados)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Como o frontend funciona](#como-o-frontend-funciona)
+- [Sobre a API Key no Flutter](#sobre-a-api-key-no-flutter)
+- [Logs](#logs)
+- [Decisões arquiteturais](#decisões-arquiteturais)
+- [Preparação para AWS](#preparação-para-aws)
+- [Solução de problemas](#solução-de-problemas)
+
+---
+
+## Pré-requisitos
+
+| Ferramenta         | Versão   | Para quê                         | Verificar             |
+| ------------------ | -------- | -------------------------------- | --------------------- |
+| **Docker Desktop** | 24+      | subir API + PostgreSQL           | `docker --version`    |
+| **Flutter SDK**    | 3.35+    | rodar o aplicativo               | `flutter --version`   |
+| **Git**            | qualquer | clonar o repositório             | `git --version`       |
+
+Isso é tudo. **Você não precisa instalar Python nem PostgreSQL** — os dois rodam
+dentro dos containers. (Python só é necessário se você quiser rodar o backend
+fora do Docker; veja [Rodando o backend sem Docker](#rodando-o-backend-sem-docker).)
+
+Com o Docker Desktop aberto e rodando, siga adiante.
+
+---
+
+## Início rápido
+
+### 1. Clonar
+
+```bash
+git clone https://github.com/<usuario>/<repositorio>.git
+cd <repositorio>
+```
+
+### 2. Criar o arquivo de configuração
+
+O `.env` não vai para o repositório (contém segredos). Crie o seu a partir do
+exemplo:
+
+```bash
+# Linux / macOS
+cp backend/.env.example backend/.env
+```
+
+```powershell
+# Windows (PowerShell)
+Copy-Item backend\.env.example backend\.env
+```
+
+Os valores padrão já funcionam para desenvolvimento local — **não precisa editar
+nada agora**.
+
+### 3. Subir o backend
+
+Na **raiz do projeto**:
+
+```bash
+docker compose up --build
+```
+
+A primeira execução baixa as imagens e leva alguns minutos. Você saberá que deu
+certo quando aparecer:
+
+```text
+contacts-api  | [entrypoint] banco de dados disponivel.
+contacts-api  | [entrypoint] aplicando migrations...
+contacts-api  | INFO  [alembic.runtime.migration] Running upgrade  -> 0001
+contacts-api  | ... "message": "Application startup complete."
+```
+
+As migrations são aplicadas automaticamente — não há passo manual.
+
+Confira no navegador:
+
+| Recurso | URL                            |
+| ------- | ------------------------------ |
+| Swagger | http://localhost:8000/docs     |
+| ReDoc   | http://localhost:8000/redoc    |
+| Health  | http://localhost:8000/health   |
+
+O `/health` deve responder `{"status":"ok","database":"ok",...}`.
+
+### 4. Criar o primeiro usuário
+
+Em **outro terminal** (deixe o anterior com os logs rodando):
+
+```bash
+docker compose exec api python -m app.scripts.create_admin
+```
+
+O script pergunta **nome**, **e-mail** e **senha** (mínimo 8 caracteres). A senha
+não aparece na tela e nunca é gravada em log — é armazenada como hash bcrypt.
+
+> Não existe senha administrativa embutida no código. Este passo é obrigatório.
+
+### 5. Rodar o aplicativo
+
+Em outro terminal, **dentro da pasta `frontend`**:
+
+```bash
+cd frontend
+flutter pub get
+flutter run -d chrome
+```
+
+Faça login com o usuário que você acabou de criar. Pronto: listar, incluir,
+editar e excluir contatos.
+
+> `flutter run` precisa ser executado dentro de `frontend/` (onde está o
+> `pubspec.yaml`), **não** na raiz do projeto.
+
+---
+
+## Rodando no dia a dia
+
+São dois processos independentes, em dois terminais:
+
+```text
+Terminal 1 — raiz do projeto          Terminal 2 — pasta frontend/
+        │                                      │
+   docker compose up                     flutter run -d chrome
+        │                                      │
+        ▼                                      ▼
+  API + PostgreSQL                        App no navegador
+  localhost:8000                                │
+        ▲                                       │
+        └───────── chamadas REST ───────────────┘
+```
+
+### Backend (na raiz)
+
+```bash
+docker compose up            # sobe mostrando os logs (Ctrl+C para parar)
+docker compose up -d         # sobe em segundo plano
+docker compose logs -f api   # acompanhar os logs
+docker compose ps            # ver status dos containers
+docker compose down          # parar (mantém os dados do banco)
+docker compose down -v       # parar e APAGAR o banco
+```
+
+O `--build` só é necessário quando mudar código Python ou `requirements.txt`:
+
+```bash
+docker compose up -d --build api
+```
+
+### Frontend (em `frontend/`)
+
+```bash
+flutter run -d chrome     # navegador
+flutter run -d windows    # Windows desktop
+flutter run               # dispositivo/emulador conectado
+flutter devices           # listar o que está disponível
+```
+
+Enquanto o app roda, no terminal: `r` = hot reload, `R` = hot restart,
+`q` = sair.
+
+### Onde os dados ficam
+
+O PostgreSQL roda no container `contacts-db` e grava no volume Docker
+`contacts_postgres_data` — não em uma pasta do projeto. Por isso os dados
+sobrevivem a `docker compose down` e só somem com `docker compose down -v`.
+
+Para inspecionar o banco:
+
+```bash
+docker compose exec db psql -U postgres -d contacts
+```
+
+Ou conecte um cliente gráfico (DBeaver, pgAdmin) em `localhost:5432`, banco
+`contacts`, usuário `postgres`, senha `postgres`. A porta é publicada **apenas em
+`127.0.0.1`**, então não fica exposta na rede.
+
+---
+
+## Configuração (`.env`)
+
+### `backend/.env` — configuração da **aplicação**
+
+| Variável               | Descrição                                                    |
+| ---------------------- | ------------------------------------------------------------ |
+| `APP_ENV`              | `development` \| `staging` \| `production`                   |
+| `DATABASE_URL`         | DSN do PostgreSQL (`postgresql+psycopg://...`)               |
+| `API_KEY`              | Valor esperado no header `X-API-Key`                         |
+| `JWT_SECRET_KEY`       | Segredo de assinatura do JWT                                 |
+| `JWT_ALGORITHM`        | Padrão `HS256`                                               |
+| `JWT_EXPIRE_MINUTES`   | Expiração do token, em minutos                               |
+| `CORS_ORIGINS`         | `*` em dev; lista separada por vírgula em produção           |
+| `LOG_LEVEL` / `LOG_JSON` | Nível e formato do log                                     |
+| `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Bootstrap opcional do primeiro usuário (**apenas** desenvolvimento) |
+
+Gere segredos fortes com:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+> Com `APP_ENV=production` a aplicação **se recusa a subir** se `API_KEY` ou
+> `JWT_SECRET_KEY` estiverem com o valor de exemplo ou tiverem menos de 16
+> caracteres, ou se `CORS_ORIGINS=*`. É uma trava proposital contra publicar com
+> configuração de desenvolvimento.
+
+### `.env` da raiz — configuração da **infraestrutura** (opcional)
+
+Só é necessário se você quiser mudar os padrões do Docker Compose:
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`,
+`API_PORT`. Veja [`.env.example`](.env.example).
+
+Útil, por exemplo, se a porta 5432 já estiver ocupada na sua máquina:
+
+```env
+POSTGRES_PORT=5433
+```
+
+### Se você mudar a `API_KEY`
+
+O Flutter usa o valor de `backend/.env.example` como padrão. Ao trocar a chave,
+passe a nova para o app:
+
+```bash
+flutter run -d chrome --dart-define=API_KEY=sua-nova-chave
+```
+
+---
+
+## Rodando o backend sem Docker
+
+Requer **Python 3.12+** e um PostgreSQL acessível.
+
+```bash
+cd backend
+
+python -m venv .venv
+.venv\Scripts\activate            # Windows
+# source .venv/bin/activate       # Linux/macOS
+
+pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+Ajuste a `DATABASE_URL` no `.env` para o host local (`localhost`, não `db`):
+
+```env
+DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/contacts
+```
+
+Crie o banco, se ainda não existir:
+
+```sql
+CREATE DATABASE contacts;
+```
+
+E então:
+
+```bash
+alembic upgrade head
+python -m app.scripts.create_admin
+uvicorn app.main:app --reload --port 8000
+```
+
+---
+
+## Migrations
+
+Gerenciadas pelo **Alembic**. No Docker elas rodam sozinhas no start do
+container; os comandos abaixo servem para quando você alterar os modelos.
+
+```bash
+cd backend
+
+alembic upgrade head                              # aplica todas
+alembic downgrade -1                              # desfaz a última
+alembic revision --autogenerate -m "descricao"    # gera uma nova
+alembic current                                   # revisão aplicada
+alembic history                                   # histórico
+```
+
+Dentro do container:
+
+```bash
+docker compose exec api alembic upgrade head
+```
+
+---
+
+## Testes
+
+### Backend
+
+```bash
+cd backend
+.venv\Scripts\activate     # ou: source .venv/bin/activate
+pytest
+```
+
+Os testes usam **SQLite em memória** (via `aiosqlite`) — não precisam de
+PostgreSQL nem de Docker, mas exercitam exatamente o mesmo código async de
+produção.
+
+**28 testes** cobrindo:
+
+- login válido, senha incorreta, usuário inexistente, usuário inativo
+- login com e-mail malformado (`422`)
+- API Key ausente e API Key inválida
+- JWT ausente, malformado, expirado e assinado com outro segredo
+- criar, listar, paginar, buscar, consultar, alterar e excluir contato
+- busca em `name`, `email`, `company` e `phone`
+- `404` em consulta, alteração e exclusão inexistentes
+- health check com verificação do banco
+
+### Frontend
+
+```bash
+cd frontend
+flutter analyze
+flutter test
+```
+
+Testes de **integração real** contra a API (exigem `docker compose up` e o
+usuário `usuario@teste.com` / `SenhaForte123`):
+
+```bash
+flutter test test/api_integration_test.dart --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Cobrem o fluxo login → criar → buscar → editar → excluir, credenciais inválidas e
+o tratamento global de `401`. Sem a API no ar, são ignorados automaticamente em
+vez de falhar.
+
+---
+
+## A API
+
+Base: `http://localhost:8000/api/v1`
+
+### Segurança em duas camadas
+
+```text
+X-API-Key  ──►  identifica a APLICAÇÃO cliente   (dependency require_api_key)
+     +
+Bearer JWT ──►  autentica o USUÁRIO              (dependency get_current_user)
+```
+
+- `POST /auth/login` exige **apenas** a API Key (o JWT ainda não existe).
+- Todos os demais endpoints de `/api/v1` exigem **as duas** credenciais.
+- `GET /health` é público (consumido por Docker/ECS/ALB).
+
+A API Key é exigida no nível do *router*, então qualquer endpoint novo em
+`/api/v1` já nasce protegido.
+
+### Endpoints
+
+| Método   | Rota                          | Descrição                               | Sucesso |
+| -------- | ----------------------------- | --------------------------------------- | ------- |
+| `POST`   | `/auth/login`                 | Autentica e devolve o JWT               | `200`   |
+| `GET`    | `/auth/me`                    | Dados do usuário autenticado            | `200`   |
+| `GET`    | `/contacts`                   | Lista com `page`, `page_size`, `search` | `200`   |
+| `GET`    | `/contacts/{id}`              | Consulta um contato                     | `200`   |
+| `POST`   | `/contacts`                   | Cria um contato                         | `201`   |
+| `PUT`    | `/contacts/{id}`              | Atualiza um contato                     | `200`   |
+| `DELETE` | `/contacts/{id}`              | Exclui um contato                       | `204`   |
+| `GET`    | `/health` *(fora do /api/v1)* | Aplicação + conexão com o banco         | `200`   |
+
+### Login
+
+```http
+POST /api/v1/auth/login
+X-API-Key: <API_KEY>
+Content-Type: application/json
+
+{ "email": "usuario@teste.com", "password": "senha" }
+```
+
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIs...",
+  "token_type": "bearer",
+  "expires_in": 3600,
+  "user": { "id": 1, "name": "Mauricio", "email": "usuario@teste.com" }
+}
+```
+
+O JWT carrega `sub` (e-mail), `user_id`, `iat` e `exp`. A expiração vem de
+`JWT_EXPIRE_MINUTES`.
+
+### Listagem, busca e paginação
+
+`search` procura simultaneamente em **name, email, company e phone**
+(case-insensitive):
+
+```http
+GET /api/v1/contacts?page=1&page_size=20&search=joao
+```
+
+```json
+{ "items": [ ... ], "total": 42, "page": 1, "page_size": 20, "pages": 3 }
+```
+
+### Padrão de erro
+
+Todos os erros seguem o mesmo formato — **nunca** com stack trace:
+
+```json
+{ "detail": "Contato nao encontrado.", "code": "contact_not_found" }
+```
+
+Erros de validação incluem o detalhe por campo:
+
+```json
+{
+  "detail": "Dados invalidos.",
+  "code": "validation_error",
+  "errors": [{ "field": "name", "message": "O nome e obrigatorio.", "type": "value_error" }]
+}
+```
+
+Status utilizados: `200`, `201`, `204`, `400`, `401`, `403`, `404`, `409`, `422`,
+`500` e `503` (health degradado).
+
+### Testar pelo Swagger
+
+1. Abra http://localhost:8000/docs
+2. Clique em **Authorize**
+3. Em `ApiKeyAuth`, informe o valor de `API_KEY`
+4. Execute `POST /api/v1/auth/login` e copie o `access_token` da resposta
+5. Volte em **Authorize** e cole o token em `BearerAuth`
+6. Os endpoints de contatos passam a responder normalmente
+
+---
+
+## Banco de dados
+
+### `users`
+
+| Coluna          | Tipo         | Regras                            |
+| --------------- | ------------ | --------------------------------- |
+| `id`            | integer      | chave primária                    |
+| `name`          | varchar(120) | obrigatório                       |
+| `email`         | varchar(255) | obrigatório, **único**, indexado  |
+| `password_hash` | varchar(255) | bcrypt — nunca em texto puro      |
+| `active`        | boolean      | default `true`                    |
+| `created_at`    | timestamptz  | UTC                               |
+| `updated_at`    | timestamptz  | UTC, atualizado a cada gravação   |
+
+### `contacts`
+
+| Coluna       | Tipo         | Regras                                 |
+| ------------ | ------------ | -------------------------------------- |
+| `id`         | integer      | chave primária                         |
+| `name`       | varchar(150) | obrigatório, indexado                  |
+| `email`      | varchar(255) | opcional, indexado                     |
+| `phone`      | varchar(30)  | opcional                               |
+| `company`    | varchar(150) | opcional                               |
+| `notes`      | text         | opcional                               |
+| `created_by` | integer      | FK → `users.id` (`ON DELETE RESTRICT`) |
+| `created_at` | timestamptz  | UTC                                    |
+| `updated_at` | timestamptz  | UTC                                    |
+
+Os timestamps têm default no Python **e** no servidor, garantindo UTC mesmo em
+inserts feitos fora da aplicação.
+
+---
+
+## Estrutura do projeto
+
+```text
+.
+├── docker-compose.yml          # FastAPI + PostgreSQL
+├── .env.example                # variáveis do compose (infra)
+├── .gitattributes              # normalização de fim de linha (LF)
+├── .gitignore
+│
+├── backend/
+│   ├── app/
+│   │   ├── main.py             # composição da aplicação (sem regra de negócio)
+│   │   ├── api/                # auth.py · contacts.py · health.py · router.py
+│   │   ├── core/               # config · security · dependencies · exceptions · logging
+│   │   ├── database/           # database.py (engine/sessão) · base.py (Base + timestamps)
+│   │   ├── models/             # user.py · contact.py
+│   │   ├── schemas/            # auth · user · contact · common
+│   │   ├── services/           # auth_service · contact_service (regras de negócio)
+│   │   ├── repositories/       # user_repository · contact_repository (acesso a dados)
+│   │   └── scripts/            # create_admin.py
+│   ├── alembic/                # migrations (env.py async + versions/)
+│   ├── tests/                  # pytest
+│   ├── Dockerfile
+│   ├── entrypoint.sh           # espera o banco → migrations → uvicorn
+│   ├── requirements.txt
+│   ├── requirements-dev.txt
+│   └── .env.example            # variáveis da APLICAÇÃO
+│
+└── frontend/
+    ├── lib/
+    │   ├── main.dart           # injeção de dependências + AuthGate
+    │   ├── config/             # app_config.dart (baseUrl, API Key, page size)
+    │   ├── core/               # api_exception.dart · validators.dart
+    │   ├── models/             # user · contact · paginated_result
+    │   ├── services/           # api_client · auth_service · contact_service · token_storage
+    │   ├── state/              # auth_controller · contacts_controller (ChangeNotifier)
+    │   ├── screens/            # login/ · contacts/
+    │   ├── widgets/            # app_feedback · contact_tile
+    │   └── theme/              # app_theme.dart
+    └── test/                   # unitários + integração contra a API real
+```
+
+### Camadas do backend
+
+| Camada             | Responsabilidade                                         |
+| ------------------ | -------------------------------------------------------- |
+| `app/api`          | Rotas HTTP, status codes, documentação OpenAPI            |
+| `app/services`     | Regras de negócio (não conhecem HTTP)                     |
+| `app/repositories` | Acesso a dados (não conhecem regra de negócio)            |
+| `app/models`       | Mapeamento ORM (SQLAlchemy 2)                             |
+| `app/schemas`      | Contratos de entrada/saída (Pydantic)                     |
+| `app/core`         | Configuração, segurança, dependências, exceções, logging  |
+| `app/database`     | Engine, sessão e base declarativa                         |
+
+---
+
+## Como o frontend funciona
+
+### Configuração do endpoint
+
+O endereço da API **não** está espalhado pelo código: tudo passa por
+`ApiConfig.baseUrl`, em
+[`lib/config/app_config.dart`](frontend/lib/config/app_config.dart).
+
+| Plataforma                                | `baseUrl` padrão        |
+| ----------------------------------------- | ----------------------- |
+| Web, Windows, macOS, Linux, iOS Simulator | `http://localhost:8000` |
+| **Android Emulator**                      | `http://10.0.2.2:8000`  |
+
+O emulador Android não enxerga `localhost` do host — daí o `10.0.2.2`. Isso já
+está tratado automaticamente.
+
+Para apontar para outro ambiente:
+
+```bash
+flutter run \
+  --dart-define=API_BASE_URL=https://api.meudominio.com \
+  --dart-define=API_KEY=chave-do-ambiente
+```
+
+```bash
+flutter build apk --release \
+  --dart-define=API_BASE_URL=https://api.meudominio.com \
+  --dart-define=API_KEY=chave-do-ambiente
+```
+
+### `ApiClient` (Dio)
+
+[`lib/services/api_client.dart`](frontend/lib/services/api_client.dart)
+centraliza tudo o que seria repetido em cada tela:
+
+- injeta `X-API-Key`, `Authorization: Bearer <JWT>` e `Content-Type`;
+- converte `DioException` em `ApiException` com mensagem amigável em português;
+- trata **globalmente** o `401`.
+
+### Tratamento global de 401
+
+```text
+qualquer requisição → 401
+        │
+        ├── ApiClient limpa o JWT do armazenamento seguro
+        ├── ApiClient chama onUnauthorized()
+        │        ├── ContactsController.reset()
+        │        └── AuthController.handleSessionExpired()
+        └── AuthGate observa o status e mostra a LoginScreen
+                 └── LoginScreen exibe "Sua sessão expirou."
+```
+
+Nenhuma tela implementa essa lógica.
+
+### Armazenamento do token
+
+`flutter_secure_storage` — Keychain (iOS/macOS), EncryptedSharedPreferences
+(Android), DPAPI (Windows), WebCrypto (navegador). O token **nunca** vai para
+`SharedPreferences`/`localStorage` em texto puro. `TokenStorage` expõe
+`saveSession`, `readToken`, `readUser` e `clear` (logout).
+
+### Telas
+
+- **Login** — e-mail, senha, indicador de carregamento e mensagem específica para
+  credenciais inválidas.
+- **Contatos** — lista com nome, telefone, e-mail e empresa; busca com debounce;
+  scroll infinito; pull-to-refresh; botão de atualizar; FAB adicionar; editar e
+  excluir por item; logout.
+- **Formulário** — nome (obrigatório), e-mail (formato validado quando
+  informado), telefone, empresa e observações; usado tanto para inclusão quanto
+  para alteração.
+- **Exclusão** — sempre confirmada com *"Tem certeza que deseja excluir este
+  contato?"*, seguida da atualização da listagem.
+
+---
+
+## Sobre a API Key no Flutter
+
+A API Key faz parte da configuração do aplicativo neste projeto para demonstrar o
+mecanismo. Entretanto:
+
+> ⚠️ **Uma API Key embutida em um aplicativo Flutter/mobile não deve ser
+> considerada um segredo forte.** O binário pode ser inspecionado e a chave
+> extraída.
+
+Aqui ela funciona como **camada adicional de identificação e controle do cliente
+da API**. A autenticação e a autorização reais dos usuários dependem do **JWT**
+emitido pelo backend após o login.
+
+Em produção, considere ainda: rotação periódica da chave, rate limiting por
+chave, WAF e — para clientes móveis — mecanismos de *app attestation*.
+
+---
+
+## Logs
+
+Logging estruturado em JSON (uma linha por evento), pronto para ingestão pelo
+CloudWatch:
+
+```json
+{"timestamp":"2026-08-23T12:43:46+00:00","level":"INFO","logger":"app",
+ "message":"request_handled","request_id":"f78dc3fa07204775","method":"GET",
+ "path":"/health","status_code":200,"duration_ms":10.79}
+```
+
+**Registrado:** inicialização e encerramento, todas as requisições (com
+`X-Request-ID` para correlação), erros de domínio, exceções não tratadas (com
+traceback **apenas no log**), falhas de API Key, falhas de login e rejeições de
+JWT.
+
+**Nunca registrado:** senha, hash de senha, JWT (nem parcial), API Key ou a
+`DATABASE_URL` (apenas o driver é logado).
+
+Use `LOG_JSON=false` no `.env` para um formato legível durante o desenvolvimento.
+
+---
+
+## Decisões arquiteturais
+
+1. **SQLAlchemy 2 totalmente assíncrono** (`psycopg` async). FastAPI é async;
+   manter I/O de banco bloqueante desperdiçaria o event loop. O Alembic usa a
+   mesma engine async.
+2. **Repositories separados dos services.** Os repositories não conhecem regra de
+   negócio; os services não conhecem HTTP; as rotas não conhecem SQL. Sem
+   abstrações extras (nem Unit of Work, nem repositório genérico) — o CRUD não
+   justifica.
+3. **Exceções de domínio + handlers globais.** Os services levantam
+   `NotFoundError` / `UnauthorizedError` / `ConflictError`; um handler único
+   traduz para HTTP no formato `{detail, code}`. Nenhum `try/except` de HTTP
+   espalhado pelas rotas.
+4. **API Key no router, não nos endpoints.** Endpoints novos em `/api/v1` já
+   nascem protegidos, sem depender de o desenvolvedor lembrar da dependency.
+5. **Contatos são compartilhados entre os usuários autenticados.** `created_by`
+   registra a autoria (auditoria), mas a listagem não filtra por usuário — a
+   especificação define `created_by` apenas como relacionamento, sem regra de
+   propriedade. Para transformar em agenda pessoal, basta filtrar por
+   `created_by` em `ContactRepository.list_paginated` e validar a autoria em
+   `ContactService._get_or_404`.
+6. **`PUT` com semântica de substituição total.** Campos ausentes viram `null`,
+   como manda o verbo. O formulário Flutter sempre envia todos os campos.
+7. **bcrypt direto, sem `passlib`.** Menos uma dependência intermediária e sem os
+   problemas de compatibilidade conhecidos entre `passlib` e `bcrypt` 4.x. As
+   senhas são limitadas a 72 bytes (limite do algoritmo) já no schema Pydantic.
+8. **Testes em SQLite async.** Suíte rápida e sem dependência de infraestrutura,
+   exercitando o mesmo código de produção. O CRUD real foi validado contra o
+   PostgreSQL do Docker.
+9. **`provider` + `ChangeNotifier` no Flutter.** Suficiente e legível para duas
+   telas; adotar Bloc/Riverpod aqui seria complexidade sem retorno.
+
+---
+
+## Preparação para AWS
+
+Nada específico de AWS foi implementado ainda, mas o backend já está preparado
+para o próximo estágio:
+
+| Hoje                   | Amanhã                                            |
+| ---------------------- | ------------------------------------------------- |
+| PostgreSQL no Docker   | **Amazon RDS PostgreSQL** — trocar `DATABASE_URL` |
+| Imagem local           | **Amazon ECR** → **Amazon ECS / Fargate**         |
+| Logs em stdout (JSON)  | **CloudWatch Logs** (driver `awslogs`)            |
+| `.env`                 | **Secrets Manager / SSM Parameter Store**         |
+| `GET /health`          | Health check do **ALB Target Group**              |
+
+O que já está pronto:
+
+- **toda** configuração externalizada em variáveis de ambiente — nenhum segredo
+  no código ou na imagem;
+- migrations aplicadas pelo `entrypoint.sh` (funciona igual no ECS);
+- container roda como usuário **não-root**, com `HEALTHCHECK` definido;
+- `pool_pre_ping` habilitado (essencial com RDS e conexões recicladas);
+- logs em JSON no stdout, sem dados sensíveis;
+- CORS restringível por ambiente;
+- guarda de produção: a aplicação recusa subir com segredos de exemplo ou
+  `CORS_ORIGINS=*` quando `APP_ENV=production`.
+
+Trocar o banco local pelo RDS é apenas:
+
+```env
+DATABASE_URL=postgresql+psycopg://usuario:senha@contacts.xxxxx.us-east-1.rds.amazonaws.com:5432/contacts
+```
+
+---
+
+## Solução de problemas
+
+**`docker compose up` falha com "port is already allocated"**
+Alguma coisa já usa a porta 8000 ou 5432. Crie um `.env` na raiz e mude:
+`API_PORT=8001` ou `POSTGRES_PORT=5433`. Se mudar a porta da API, rode o Flutter
+com `--dart-define=API_BASE_URL=http://localhost:8001`.
+
+**`env file ./backend/.env not found`**
+Você pulou o passo 2. Rode `cp backend/.env.example backend/.env`.
+
+**O app abre mas o login dá "Não foi possível conectar"**
+Verifique se a API está no ar: http://localhost:8000/health. Se você estiver no
+**emulador Android**, confirme que o app está usando `10.0.2.2` (é o padrão).
+
+**Login retorna "E-mail ou senha inválidos" com o usuário recém-criado**
+Confirme que o usuário foi criado *neste* banco: `docker compose exec db psql -U
+postgres -d contacts -c "SELECT id, email FROM users;"`. Se você rodou
+`docker compose down -v`, o banco foi apagado e é preciso criar o usuário de novo.
+
+**`flutter run` diz que não encontra o `pubspec.yaml`**
+Você está na raiz. Rode `cd frontend` antes.
+
+**Build do Windows desktop falha pedindo symlink / Developer Mode**
+Habilite o Modo do Desenvolvedor: `start ms-settings:developers`. Web e Android
+não têm essa exigência.
+
+**Mudei código Python e nada mudou**
+Reconstrua a imagem: `docker compose up -d --build api`.
+
+---
+
+## Git
+
+O `.gitignore` cobre Python, Flutter, IDEs e temporários. **Não são
+versionados:** `.env`, senhas, `JWT_SECRET_KEY`, `API_KEY` real, credenciais do
+PostgreSQL, `.venv/`, `__pycache__/`, `build/`, `.dart_tool/`, `.idea/`.
+
+Apenas os arquivos `.env.example` — com valores de exemplo — vão para o
+repositório.

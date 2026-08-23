@@ -1,0 +1,62 @@
+# ---------------------------------------------------------------------------
+# Ambiente local completo: FastAPI + PostgreSQL
+#
+#   docker compose up --build
+#
+#   API .......: http://localhost:8000
+#   Swagger ...: http://localhost:8000/docs
+#   Health ....: http://localhost:8000/health
+# ---------------------------------------------------------------------------
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: contacts-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-contacts}
+      # Colacao/encoding previsiveis, independentes do host.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      # Exposto apenas em 127.0.0.1 para ferramentas locais (psql, DBeaver).
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-contacts}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - contacts-net
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: contacts-api
+    # backend/.env carrega API_KEY, JWT_SECRET_KEY, CORS_ORIGINS, ADMIN_* etc.
+    env_file:
+      - ./backend/.env
+    environment:
+      # Dentro da rede do compose o host do banco e sempre "db".
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-contacts}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - contacts-net
+
+volumes:
+  postgres_data:
+    name: contacts_postgres_data
+
+networks:
+  contacts-net:
+    name: contacts-net

@@ -1,0 +1,40 @@
+# Normaliza as quebras de linha no repositorio (LF), independentemente do SO
+# de quem clona. Sem isso, um clone no Windows pode gravar CRLF em arquivos que
+# precisam de LF para funcionar dentro do container Linux.
+* text=auto eol=lf
+
+# Scripts que rodam dentro do container Linux: LF obrigatorio.
+*.sh              text eol=lf
+entrypoint.sh     text eol=lf
+Dockerfile        text eol=lf
+*.yml             text eol=lf
+*.yaml            text eol=lf
+
+# Arquivos de projeto Windows/Visual Studio esperam CRLF.
+*.bat             text eol=crlf
+*.cmd             text eol=crlf
+*.ps1             text eol=crlf
+*.sln             text eol=crlf
+*.vcxproj         text eol=crlf
+
+# Binarios: nunca normalizar.
+*.png             binary
+*.jpg             binary
+*.jpeg            binary
+*.gif             binary
+*.ico             binary
+*.ttf             binary
+*.otf             binary
+*.woff            binary
+*.woff2           binary
+*.pdf             binary
+*.zip             binary
+*.jar             binary
+*.keystore        binary
+
+# Arquivos gerados: nao contam nas estatisticas de linguagem do GitHub.
+frontend/pubspec.lock       linguist-generated=true
+frontend/ios/**             linguist-vendored=true
+frontend/android/**         linguist-vendored=true
+frontend/windows/**         linguist-vendored=true
+frontend/web/**             linguist-vendored=true

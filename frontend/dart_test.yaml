@@ -1,0 +1,3 @@
+tags:
+  integration:
+    description: Testes que exigem o backend em execucao (docker compose up).
